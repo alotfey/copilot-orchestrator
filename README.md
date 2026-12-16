@@ -48,7 +48,7 @@ You need [Copilot CLI and a plan or API key](#requirements) that can use Claude 
    curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/main/install.sh | bash
    ```
 
-2. Optional, but it saves money on every request: write your test and build commands into `.github/copilot-instructions.md`.
+2. Optional, but it saves money on every request: fill in `.github/copilot-instructions.md`, which tells the agents how to test and build your project. You can start `copilot` and ask it: *"Fill in .github/copilot-instructions.md for this project."*
 
 3. Start Copilot in the everyday mode. With your own API key, the model is `anthropic/claude-sonnet-5.5`:
 
@@ -110,10 +110,10 @@ curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/main/i
 To pin a version, use its tag in both places:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/v1.7.0/install.sh | bash -s -- --ref v1.7.0 /path/to/project
+curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/v1.7.1/install.sh | bash -s -- --ref v1.7.1 /path/to/project
 ```
 
-Then fill in `.github/copilot-instructions.md` in your project with your real build, test and lint commands. This saves credits on every run, because the agents stop searching for them.
+Then replace each `TODO` in `.github/copilot-instructions.md` with facts about your project, such as its build, test and lint commands. This saves credits on every run, because the agents stop searching for them. The general rules in the file fit most projects: change or delete what you don't want.
 
 The installer:
 

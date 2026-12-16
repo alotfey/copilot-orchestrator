@@ -394,7 +394,7 @@ main() {
 Installed in $target
 
 Next steps:
-  1. Fill in $INSTRUCTIONS with your real build, test and lint commands.
+  1. Replace each TODO in $INSTRUCTIONS, or ask Copilot to. The file says how.
   2. Start (or restart) Copilot from the project folder:  copilot
   3. Pick the working model, never Auto:                  /model $worker
   4. Pick a mode:                                         /agent

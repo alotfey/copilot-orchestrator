@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.7.1 - 2026-12-16
+
+- `copilot-instructions.md` is useful before you fill it in: it has general rules, more examples, and a sentence that lets Copilot fill it in for you. Agents are told to skip what still says TODO. An update never replaces your file, so only new installs get it
+- The README starts with what the project is for, who should and shouldn't use it, and a quick start
+
 ## v1.7.0 - 2026-12-16
 
 Fixes from a third outside review, tried in five live runs. `benchmarks/` has the details. The highest number of reviews stays the same: two calls in everyday mode, and five in careful mode.
