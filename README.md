@@ -20,6 +20,8 @@ The design was tuned on other tasks first. These three were kept back until the 
 
 **Mistakes.** 73 hidden tests checked these results. The only failures were times in formats that the task didn't clearly forbid: Opus alone accepted six of them, and antigravity mode one, in one of its three runs of that task. In nine earlier tasks, Opus alone made a real mistake in 3 of 18 runs, and Sonnet alone in 2 of 18. The reviewers exist to catch those: the review method was built on such mistakes, and careful mode uses two models because in testing each missed one that the other found.
 
+These numbers are for the recommended models. [Other models](#choose-your-models) can do worse.
+
 **This is a first signal, not proof.** The samples are small, your projects differ, and there may be mistakes nobody found. No setup can promise zero mistakes. [Check your own numbers](#check-your-savings).
 
 ## Requirements
@@ -47,20 +49,54 @@ curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/main/i
 To pin a version, use its tag in both places:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/v1.3.0/install.sh | bash -s -- --ref v1.3.0 /path/to/project
+curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/v1.4.0/install.sh | bash -s -- --ref v1.4.0 /path/to/project
 ```
 
 Then fill in `.github/copilot-instructions.md` in your project with your real build, test and lint commands. This saves credits on every run, because the agents stop searching for them.
 
 The installer:
 
+- asks which models to use, the first time you install in a project
 - adds four agents, three hook files and `copilot-instructions.md` under `.github/`
 - never overwrites an existing `copilot-instructions.md`
 - asks before replacing agent or hook files that differ (`--force` skips the question)
 - deletes agents from older versions (`orchestrator.agent.md`, and `implementer.agent.md` if this project installed it), after asking
 - adds `.github/agent-runs.log`, `.github/agent-review.diff` and `.github/agent-plan.md` (used by older versions) to your `.gitignore`
-- adds a small marker file, `.github/.copilot-orchestrator`, that `uninstall.sh` needs
+- adds a small marker file, `.github/.copilot-orchestrator`, that updates and `uninstall.sh` need
 - checks folders and permissions first, and stops before changing anything if a target is read-only or a symbolic link
+
+### Choose your models
+
+The first install in a project asks Copilot which models your account can use, and lets you pick one for each role:
+
+```
+Models you can use:
+  1. claude-opus-5.5
+  2. claude-sonnet-5.5
+  3. claude-haiku-5.5
+
+Worker, does the job [Enter = claude-sonnet-5.5, recommended]:
+Reviewer, checks every change [Enter = claude-sonnet-5.5, recommended]:
+Second reviewer, careful mode only [Enter = claude-opus-5.5, recommended]:
+```
+
+Press Enter three times if you are unsure. To choose again later:
+
+```bash
+./install.sh --models /path/to/project
+```
+
+Or without a clone:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/main/install.sh | bash -s -- --models /path/to/project
+```
+
+- **Only the recommended models were measured.** Don't use a small model as the worker: with Claude Haiku 5.5, both normal test runs skipped the review. It only ran when the request asked for it.
+- Careful mode works best with two different models as reviewers. `reviewer-opus` keeps its name if you give it another model.
+- Updates keep your choice. If you commit `.github`, everyone on the project shares it.
+- The list needs Copilot CLI, signed in. It sends no prompt, so it uses no credits, but it leaves an empty session in Copilot's history. If there is no list, you get the recommended models.
+- There are no questions with `--force`, or in a script without a terminal, unless you add `--models`.
 
 ## Use
 
@@ -89,7 +125,7 @@ copilot --agent orchestrator-antigravity --model claude-sonnet-5.5
 copilot --agent orchestrator-careful --model claude-sonnet-5.5
 ```
 
-Sonnet is the right choice in both modes: it does the work, and `reviewer-opus` runs on Opus by itself. If you pick another model, the agents switch back to Sonnet.
+Sonnet is the right choice in both modes: it does the work, and `reviewer-opus` runs on Opus by itself. If you start with another model, the agents switch to the worker model you chose when installing, which is Sonnet unless you changed it.
 
 Both modes also answer questions, explain code and write plans without changing files. Just ask.
 
@@ -184,8 +220,8 @@ If the log, plan or diff file exists, it stays, along with its `.gitignore` line
 - **`.gitignore` is not plain text:** save it as UTF-8. Git can't read it in UTF-16 either.
 - **The marker has content this project didn't write:** move your own text out of `.github/.copilot-orchestrator` and run it again.
 - **`Model "claude-sonnet-5.5" is not available`:** your plan doesn't let you choose it, see [Requirements](#requirements). With your own key, the name is `anthropic/claude-sonnet-5.5`. Auto is not a way around this.
-- **Model not found:** type `/model`, copy the exact name, and put it on the `model` line of the files in `.github/agents/`.
-- **`reviewer-opus` won't start:** it uses `model-policy: "required"`, so Copilot refuses to run it if Opus isn't available, instead of quietly reviewing with another model. Compare its model names with `/model`.
+- **Model not found:** run the installer again with `--models` and pick one from the list.
+- **`reviewer-opus` won't start:** it uses `model-policy: "required"`, so Copilot refuses to run it if Opus isn't available, instead of quietly reviewing with another model. Pick another model for it with `--models`.
 - **Changes to an agent file have no effect:** restart Copilot. It only loads agents at start.
 - **Copilot prints "unknown fields ignored":** update these agents first, then Copilot with `copilot update`. Don't skip this warning: if a model setting is ignored, the review can run on the wrong model.
 - **The reviewer keeps finding a lot:** raise `reasoning-effort` in the orchestrator's file from `medium` to `high`. It costs more.
@@ -202,11 +238,11 @@ Give each session its own [git worktree](https://git-scm.com/docs/git-worktree).
 
 ### Your edits to the agent files
 
-An update replaces any edits you make to the agent files, after asking.
+An update replaces any edits you make to the agent files, after asking. To change only the models, use `--models`, which updates keep.
 
 ## Development
 
-`tests/test.sh` tests both scripts in a temp folder. `ruby tests/check-template.rb` checks the agents and hooks, then breaks copies of them to prove the checks work. CI runs the tests on macOS and Ubuntu, along with shellcheck.
+`tests/test.sh` tests both scripts in a temp folder, with a stand-in for Copilot. It needs Ruby. `ruby tests/check-template.rb` checks the agents and hooks, then breaks copies of them to prove the checks work. CI runs the tests on macOS and Ubuntu, along with shellcheck.
 
 ## References
 

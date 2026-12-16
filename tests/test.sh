@@ -12,6 +12,27 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { echo "ok - $*"; }
 refute() { if "$@" > /dev/null 2>&1; then fail "should have failed: $*"; fi; }
 
+# Never start the real Copilot. This one answers like it, with the models in $work/models.
+mkdir "$work/copilot"
+cat > "$work/copilot/copilot" <<FAKE
+#!/bin/sh
+echo run >> "$work/copilot-runs"
+[ "\$(cat "$work/models")" != signed-out ] || exit 1
+[ "\$(cat "$work/models")" != hang ] || exec /bin/sleep 60
+read -r first
+read -r second
+printf '%s\n' "\$first" "\$second" > "$work/copilot-asked"
+echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+printf '{"jsonrpc":"2.0","id":2,"result":{"models":{"availableModels":[{"modelId":"auto","name":"Auto","description":"x"}'
+cat "$work/models"
+echo '],"currentModelId":"not-a-choice"}}}'
+cat > /dev/null # until the installer closes the connection
+FAKE
+chmod +x "$work/copilot/copilot"
+echo signed-out > "$work/models"
+: > "$work/copilot-runs"
+PATH="$work/copilot:$PATH"
+
 shared() { sed -n '/^# --- Shared/,/^# --- End/p' "$repo/$1"; }
 [ -n "$(shared install.sh)" ] && [ "$(shared install.sh)" = "$(shared uninstall.sh)" ] || fail "the shared blocks differ"
 ok "install.sh and uninstall.sh share the same undo code"
@@ -289,6 +310,7 @@ mkdir -p "$work/from-fresh/.github/hooks" "$work/from-install"
 printf 'mine/\n\n' > "$work/from-fresh/.gitignore"
 chmod 600 "$work/from-fresh/.gitignore"
 install "$work/from-install" > /dev/null
+echo "model reviewer other-model" >> "$work/from-install/.github/.copilot-orchestrator"
 cp -R "$work/from-install" "$work/from-upgrade"
 echo old > "$work/from-upgrade/.github/agents/reviewer.agent.md"
 echo old > "$work/from-upgrade/.github/agents/orchestrator.agent.md"
@@ -370,7 +392,7 @@ ok ".gitignore is kept byte for byte, and refused if it is not text"
 p="$work/notes"
 mkdir "$p"
 install "$p" > /dev/null
-for text in "my own notes" ".github/agents/reviewer.agent.md not-a-number 1" "../../outside 1 2"; do
+for text in "my own notes" "model worker a|b" "model other x" "model worker" ".github/agents/reviewer.agent.md not-a-number 1" "../../outside 1 2"; do
   echo "$text" >> "$p/.github/.copilot-orchestrator"
   rm -rf "${work:?}/before"
   cp -R "$p" "$work/before"
@@ -445,5 +467,127 @@ grep -q '/archive/main\.tar\.gz ' "$work/curl-args" || fail "did not download ma
 (cd "$work" && PATH="$work/bin:$PATH" "$BASH" -s -- --ref v9.9.9 "$work/piped" < "$repo/install.sh" > /dev/null)
 grep -q '/archive/v9\.9\.9\.tar\.gz ' "$work/curl-args" || fail "--ref was ignored"
 ok "curl | bash install, with and without --ref"
+
+# Choosing models.
+entry() { printf ',{"modelId":"%s","name":"x","description":"x","_meta":{"copilotUsage":"1x","copilotEnablement":"%s"}}' "$1" "${2:-enabled}"; }
+model() { sed -n 's/^model: //p' "$p/.github/agents/$1.agent.md"; }
+tag() { grep '· .*\]$' "$p/.github/agents/$1.agent.md"; }
+chosen() { grep '^model ' "$p/.github/.copilot-orchestrator" || true; }
+same_agents() { diff -r -x .copilot-orchestrator "$repo/template/.github" "$p/.github" > /dev/null; }
+{
+  entry claude-opus-5.5; entry claude-sonnet-5.5; entry blocked-model disabled; entry new-model unconfigured
+  entry 'bad|name&'; entry 'bad name'; entry 'local/qwen_3:7b'; printf ',{"modelId":"gpt-9","name":"x"}'
+} > "$work/models"
+p="$work/models project"
+mkdir "$p"
+printf '0\nx\n5\n4\n\n3\n' | install --models "$p" > "$work/out"
+[ "$(grep '^  [0-9]\. ' "$work/out" | head -n 4)" = "  1. claude-opus-5.5
+  2. claude-sonnet-5.5
+  3. local/qwen_3:7b
+  4. gpt-9" ] || fail "wrong model list: $(cat "$work/out")"
+grep -q "  5\. " "$work/out" && fail "listed a model that can't be used"
+[ "$(grep -o 'Type a number from 1 to 4' "$work/out" | wc -l | tr -d ' ')" = 3 ] || fail "accepted an invalid answer"
+for f in orchestrator-antigravity orchestrator-careful; do [ "$(model $f)" = '["gpt-9"]' ] || fail "$f has the wrong model"; done
+[ "$(tag orchestrator-careful)" = "🔴 [CAREFUL · gpt-9]" ] || fail "wrong tag: $(tag orchestrator-careful)"
+cmp "$repo/template/.github/agents/reviewer.agent.md" "$p/.github/agents/reviewer.agent.md"
+[ "$(model reviewer-opus)" = '["local/qwen_3:7b"]' ] || fail "wrong second reviewer"
+[ "$(diff "$repo/template/.github/agents/reviewer-opus.agent.md" "$p/.github/agents/reviewer-opus.agent.md" | grep -c '^>')" = 2 ] || fail "changed more than the model and the tag"
+[ "$(chosen)" = "model worker gpt-9
+model reviewer-opus local/qwen_3:7b" ] || fail "wrong saved choice: $(chosen)"
+grep -q '/model gpt-9$' "$work/out" || fail "next steps name the wrong model"
+ruby -rjson -e 'a, b = File.readlines(ARGV[0]).map { |l| JSON.parse(l) }; exit a["method"] == "initialize" && b["method"] == "session/new" && b["params"]["cwd"].start_with?("/")' "$work/copilot-asked" || fail "wrong request to Copilot"
+ok "--models lists the usable models and changes only the model and the tag"
+
+: > "$work/copilot-runs"
+choice="$(chosen)"
+cp -R "$p" "$work/models-kept"
+install "$p" < /dev/null > /dev/null # only changes the order of the lines in the marker
+diff -r -x .copilot-orchestrator "$work/models-kept" "$p" || fail "an update changed the models"
+[ "$(chosen)" = "$choice" ] || fail "an update forgot the choice"
+rm -rf "${work:?}/models-kept"
+cp -R "$p" "$work/models-kept"
+echo old > "$p/.github/agents/reviewer-opus.agent.md"
+install --force "$p" < /dev/null > /dev/null
+diff -r "$work/models-kept" "$p" || fail "--force forgot the choice"
+[ ! -s "$work/copilot-runs" ] || fail "an update asked Copilot"
+ok "updates keep the choice"
+
+refute install --models "$p" < /dev/null                # no answers
+if printf '1\n1\n' | install --models "$p" > /dev/null 2>&1; then fail "the third answer was missing"; fi
+if printf '1\n1\n1\nn\n' | install --models "$p" > /dev/null 2>&1; then fail "replaced files without consent"; fi
+diff -r "$work/models-kept" "$p" || fail "a stopped --models changed files"
+printf '\n\n\n' | install --models "$p" > "$work/out"
+diff -r "$work/models-kept" "$p" || fail "Enter did not keep the choice"
+grep -q 'Enter = gpt-9, your choice' "$work/out" || fail "did not show the current choice"
+printf 'r\n2\nR\n' | install --models --force "$p" > /dev/null
+same_agents && [ -z "$(chosen)" ] || fail "r, or picking a recommended model, should restore the template"
+printf '3\n3\n3\n' | install --models --force "$p" > /dev/null
+uninstall --all "$p" > /dev/null
+[ -z "$(ls -A "$p")" ] || fail "uninstall left files after a model choice"
+ok "--models can keep, change, reset and cancel, and uninstall still works"
+
+entry anthropic/claude-sonnet-5.5 > "$work/models"
+printf '\n\n\n' | install --models "$p" > "$work/out"
+same_agents || fail "the recommended models changed the template"
+grep -q 'Enter = anthropic/claude-sonnet-5.5, recommended\]' "$work/out" || fail "did not recommend the own-key model"
+grep -q 'Enter = claude-opus-5.5, not available to you, recommended\]' "$work/out" || fail "did not warn about the missing model"
+grep -q '/model anthropic/claude-sonnet-5.5$' "$work/out" || fail "next steps name the wrong own-key model"
+ok "own-key models and missing models are shown as such"
+
+# Faster than the real sleep. The fake Copilot hangs with /bin/sleep.
+mkdir "$work/fast"
+printf '#!/bin/sh\nexec /bin/sleep 0.01\n' > "$work/fast/sleep"
+chmod +x "$work/fast/sleep"
+cp -R "$p" "$work/before-models"
+for state in signed-out hang "" not-installed; do # an empty list means that only Auto is offered
+  printf '%s' "$state" > "$work/models"
+  path="$work/fast:$PATH"
+  if [ "$state" = not-installed ]; then path=/usr/bin:/bin; fi
+  if PATH="$path" install --models "$p" < /dev/null > "$work/out" 2>&1; then fail "--models worked without models ($state)"; fi
+  case "$state" in "") want="only offers Auto" ;; not-installed) want="not installed" ;; *) want="copilot login" ;; esac
+  grep -q "$want.*Nothing was changed" "$work/out" || fail "wrong reason ($state): $(cat "$work/out")"
+  diff -r "$work/before-models" "$p" || fail "changed files without models ($state)"
+done
+ok "--models stops and says why if Copilot gives no models"
+
+# In a terminal, the first install asks and an update doesn't. Ruby plays the terminal.
+terminal() { # <answers> <command...>
+  ruby -rpty -rtimeout -e '
+    PTY.spawn(*ARGV[1..]) do |out, input, pid|
+      input.write(ARGV[0])
+      text = +""
+      begin
+        Timeout.timeout(60) { loop { text << out.readpartial(4096) } }
+      rescue EOFError, Errno::EIO
+      end
+      puts text
+      exit Process.wait2(pid)[1].exitstatus
+    end' "$@"
+}
+entry gpt-9 > "$work/models"
+rm -rf "${p:?}"
+mkdir "$p"
+terminal $'1\n\n\n' "$BASH" "$repo/install.sh" "$p" > "$work/out" || fail "install in a terminal failed: $(cat "$work/out")"
+[ "$(chosen)" = "model worker gpt-9" ] || fail "the first install didn't ask"
+: > "$work/copilot-runs"
+terminal "" "$BASH" "$repo/install.sh" "$p" > /dev/null
+[ ! -s "$work/copilot-runs" ] || fail "an update in a terminal asked"
+rm -rf "${p:?}"
+mkdir "$p"
+terminal "" "$BASH" "$repo/install.sh" --force "$p" > /dev/null
+[ ! -s "$work/copilot-runs" ] || fail "--force asked for models"
+same_agents || fail "--force changed the models"
+rm -rf "${p:?}"
+mkdir "$p"
+# shellcheck disable=SC2016 # for the inner bash
+PATH="$work/bin:$PATH" terminal $'1\n\n\n' "$BASH" -c 'cd / && "$BASH" -s -- "$1" < "$2"' _ "$p" "$repo/install.sh" > "$work/out" || fail "piped install in a terminal failed: $(cat "$work/out")"
+[ "$(chosen)" = "model worker gpt-9" ] || fail "the first piped install didn't ask"
+rm -rf "${p:?}"
+mkdir "$p"
+echo signed-out > "$work/models"
+terminal "" "$BASH" "$repo/install.sh" "$p" > "$work/out" || fail "install without a model list failed"
+grep -q "Installing the recommended models" "$work/out" || fail "did not say that it falls back"
+same_agents || fail "did not fall back to the recommended models"
+ok "the first install in a terminal asks, also under curl | bash, and updates don't"
 
 echo "All tests passed (bash $BASH_VERSION)"

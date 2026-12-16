@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.4.0 - 2026-12-16
+
+- The first install in a project lists the models your Copilot account can use, including those from your own API key, and lets you pick the worker, the reviewer and careful mode's second reviewer. Enter keeps the recommended model
+- `install.sh --models` changes the choice later. Updates keep it
+- If Copilot is missing, signed out or only offers Auto, the installer says so and uses the recommended models
+- The next steps after an install name the model to start with, also for your own API key
+- The agents' texts no longer name a model, except in the colored tag, which shows the one you chose
+- Uninstalling a project with your own model choice needs this version's `uninstall.sh`. Older ones stop without changing anything
+
 ## v1.3.0 - 2026-12-16
 
 **Update from any earlier version.** Copilot CLI 1.0.126 ignores the field names those versions used for models, so the implementer ran on the session's model, which the README told you to set to Opus.

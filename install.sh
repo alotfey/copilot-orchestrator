@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs or updates the two-model Copilot CLI agents in a project.
+# Installs or updates the Copilot CLI agents in a project.
 set -euo pipefail
 export LC_ALL=C # treat files as bytes, whatever their encoding
 
@@ -22,12 +22,15 @@ IGNORES=".github/agent-runs.log
 
 usage() {
   cat <<USAGE
-Usage: install.sh [--force] [--ref <tag-or-branch>] [project-path]
+Usage: install.sh [--models] [--force] [--ref <tag-or-branch>] [project-path]
 
 Installs or updates the agents in project-path (default: current directory).
+The first install in a project asks which models to use. Updates keep your choice.
 An existing $INSTRUCTIONS is never overwritten.
 
-  --force       replace changed agent and hook files without asking
+  --models      choose the models again
+  --force       replace changed agent and hook files without asking, and
+                don't ask for models unless you also give --models
   --ref <name>  version to download when piped from curl (default: main)
 USAGE
 }
@@ -47,7 +50,8 @@ marker() { tr -d '\r' < "$target/$MARKER"; }
 # Stops on anything in the marker that no version of this installer writes.
 check_marker() {
   local other
-  other="$(marker | grep -vxF "$IGNORES" | grep -vxE '\.github/(agents|hooks)/[a-z.-]+ [0-9]+ [0-9]+' || true)"
+  other="$(marker | grep -vxF "$IGNORES" | grep -vxE '\.github/(agents|hooks)/[a-z.-]+ [0-9]+ [0-9]+' |
+    grep -vxE 'model (worker|reviewer|reviewer-opus) [A-Za-z0-9._:/@+-]+' || true)"
   [ -z "$other" ] || die "$MARKER has content this project didn't write. Nothing was changed."
 }
 
@@ -110,13 +114,130 @@ cleanup() {
 trap cleanup EXIT
 # --- End of shared block.
 
+# Reads the user's answer. Fails if there is none.
+ask() {
+  printf '%s' "$1"
+  answer=""
+  if [ "$remote" -eq 1 ]; then
+    # stdin is the script itself under curl | bash, so ask the terminal.
+    { read -r answer < /dev/tty; } 2>/dev/null || [ -n "$answer" ]
+  else
+    read -r answer || [ -n "$answer" ]
+  fi
+}
+
+# Puts the models this account can use in $models, or the reason why not in $problem.
+# It opens a session the way an editor does and sends no prompt, so it uses no credits.
+fetch_models() {
+  local pid i
+  models="" problem="Copilot CLI is not installed"
+  command -v copilot > /dev/null || return 1
+  echo "Asking Copilot which models you can use..."
+  mkdir "$tmp/empty"
+  mkfifo "$tmp/in"
+  : > "$tmp/out"
+  exec 9<> "$tmp/in" # Copilot stops when this closes, even if we are interrupted
+  (cd "$tmp/empty" && exec copilot --acp --disable-builtin-mcps) < "$tmp/in" > "$tmp/out" 2> /dev/null 9>&- &
+  pid=$!
+  disown "$pid"
+  printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}' \
+    '{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"'"$tmp/empty"'","mcpServers":[]}}' >&9
+  for ((i = 0; i < 100; i++)); do # 20 seconds
+    if grep -q '"id":2[,}]' "$tmp/out" || ! kill -0 "$pid" 2> /dev/null; then break; fi
+    sleep 0.2
+  done
+  exec 9>&-
+  for ((i = 0; i < 10; i++)); do
+    kill -0 "$pid" 2> /dev/null || break
+    sleep 0.2
+  done
+  kill "$pid" 2> /dev/null || true
+
+  # One model per line. Ids with unusual characters are dropped, because they go into files and commands.
+  models="$(grep '"id":2[,}]' "$tmp/out" | grep -oE '"modelId":"[^"]*"[^{}]*(\{[^{}]*\})?' |
+    grep -vE '"copilotEnablement":"(disabled|unconfigured)"' | sed 's/^"modelId":"\([^"]*\)".*/\1/' |
+    grep -xE '[A-Za-z0-9._:/@+-]+')" || true
+  case "$models" in
+    "") problem="Copilot gave no model list. Sign in with 'copilot login', or update it with 'copilot update'"
+      return 1 ;;
+    auto) problem="Your Copilot plan only offers Auto, and the agents can't run on Auto. See Requirements in the README" ;;
+  esac
+  models="$(printf '%s\n' "$models" | grep -vx auto)"
+}
+
+usable() { printf '%s\n' "$models" | grep -qxF -e "$1"; }
+
+# Asks for the model of one role. $2 is the saved choice, $3 the recommended models. Changes $choice.
+choose_model() {
+  local id n shown="$2, your choice"
+  if [ -z "$2" ]; then
+    shown="${3%% *}"
+    for id in $3; do if usable "$id"; then shown="$id"; break; fi; done
+    usable "$shown" || shown="$shown, not available to you"
+    shown="$shown, recommended"
+  elif ! usable "$2"; then
+    shown="$shown, not available to you"
+  fi
+  while :; do
+    ask "$1 [Enter = $shown]: " || { echo; die "no answer. Nothing was changed."; }
+    case "$answer" in
+      "") return ;;
+      r|R) choice=""; return ;;
+    esac
+    n=0
+    for id in $models; do
+      n=$((n + 1))
+      if [ "$n" = "$answer" ]; then choice="$id"; return; fi
+    done
+    echo "Type a number from 1 to $n, press Enter, or type r for the recommended model."
+  done
+}
+
+# Writes the chosen models into the copy of the template. $1 is 1 to ask for them first.
+set_models() {
+  local role label files f id n=0 best saved="" choice
+  if [ -e "$target/$MARKER" ]; then saved="$(marker | sed -n 's/^model //p')"; fi
+  if [ "$1" -eq 1 ]; then
+    printf '\nModels you can use:\n'
+    for id in $models; do n=$((n + 1)); echo "  $n. $id"; done
+    printf '\nType a number, or press Enter to keep the model shown. Type r for the recommended model.\n'
+    printf 'Only the recommended models were tested well. A small model as the worker can skip the review.\n\n'
+  fi
+  for role in worker reviewer reviewer-opus; do
+    files=".github/agents/$role.agent.md"
+    case "$role" in
+      worker) label="Worker, does the job"
+        files=".github/agents/orchestrator-antigravity.agent.md .github/agents/orchestrator-careful.agent.md" ;;
+      reviewer) label="Reviewer, checks every change" ;;
+      *) label="Second reviewer, careful mode only" ;;
+    esac
+    best="$(sed -n 's/^model: *//p' "$src/${files%% *}" | tr -d '[]"' | tr -s ', ' ' ')"
+    choice="$(printf '%s\n' "$saved" | sed -n "s/^$role //p" | tail -n 1)"
+    if [ "$1" -eq 1 ]; then choose_model "$label" "$choice" "$best"; fi
+    # Leave a recommended model as it is in the template, so updates can change it.
+    case " $best " in *" $choice "*) choice="" ;; esac
+    if [ "$role" = worker ]; then
+      worker="${choice:-${best%% *}}"
+      if [ -z "$choice" ]; then for id in $best; do if usable "$id"; then worker="$id"; break; fi; done; fi
+    fi
+    [ -n "$choice" ] || continue
+    choices="${choices}model $role $choice
+"
+    for f in $files; do
+      sed -e "s|^model: .*|model: [\"$choice\"]|" -e "s|^\(.* \[[A-Z]* · \).*\]\$|\1$choice]|" "$root/template/$f" > "$src/$f"
+    done
+  done
+}
+
 # Everything runs from main so a partly downloaded script does nothing.
 main() {
-  local force=0 ref="" remote=0 script="${BASH_SOURCE[0]:-}" link root src f files line answer old changes=""
+  local force=0 pick=0 ref="" remote=0 script="${BASH_SOURCE[0]:-}" link root src f files line answer old changes=""
+  local models="" problem="" choices="" worker=""
 
   while [ $# -gt 0 ]; do
     case "$1" in
       --force) force=1 ;;
+      --models) pick=1 ;;
       --ref)
         ref="${2:-}"
         case "$ref" in ""|-*|*..*|*[!A-Za-z0-9._/-]*) die "--ref needs a tag or branch name" ;; esac
@@ -159,6 +280,7 @@ main() {
     case "$link" in /*) script="$link" ;; *) script="$(dirname "$script")/$link" ;; esac
   done
 
+  tmp="$(mktemp -d)"
   # When piped, some bash versions report bash's own path here, so look for the template too.
   if [ -f "$script" ] && [ -d "$(dirname "$script")/template/.github" ]; then
     [ -z "$ref" ] || die "--ref only works when piped from curl. In a clone, run: git checkout $ref"
@@ -166,18 +288,32 @@ main() {
     [ "$target" != "$root" ] || die "that is the installer's own folder. Pass your project's path: ./install.sh /path/to/project"
   else
     remote=1
-    tmp="$(mktemp -d)"
-    root="$tmp"
+    root="$tmp/repo"
+    mkdir "$root"
     ref="${ref:-main}"
     echo "Downloading $REPO ($ref)..."
     curl -fsSL "https://github.com/$REPO/archive/$ref.tar.gz" -o "$tmp/repo.tgz" || die "could not download $ref"
-    tar -xzf "$tmp/repo.tgz" -C "$tmp" --strip-components=1
+    tar -xzf "$tmp/repo.tgz" -C "$root" --strip-components=1
   fi
-  src="$root/template"
 
   for f in $FILES $INSTRUCTIONS; do
-    [ -f "$src/$f" ] || die "template file missing: $f. To install an older version, use the install.sh from that version too."
+    [ -f "$root/template/$f" ] || die "template file missing: $f. To install an older version, use the install.sh from that version too."
   done
+
+  # Choose the models in a copy of the template. Everything below installs that copy.
+  src="$tmp/template"
+  cp -R "$root/template" "$src"
+  if [ "$pick" -eq 1 ]; then
+    fetch_models || die "$problem. Nothing was changed."
+  elif [ ! -e "$target/$MARKER" ] && [ "$force" -eq 0 ] && [ -t 1 ] &&
+    { if [ "$remote" -eq 1 ]; then { : < /dev/tty; } 2> /dev/null; else [ -t 0 ]; fi; }; then
+    if fetch_models; then
+      pick=1
+    else
+      printf '%s.\nInstalling the recommended models. To choose others later, run this again with --models.\n\n' "$problem"
+    fi
+  fi
+  set_models "$pick"
 
   for f in $FILES; do
     if [ -e "$target/$f" ] && ! cmp -s "$src/$f" "$target/$f"; then
@@ -193,14 +329,8 @@ main() {
   done
 
   if [ -n "$changes" ] && [ "$force" -eq 0 ]; then
-    printf 'These existing files in %s will change:\n%sContinue? [y/N] ' "$target" "$changes"
-    answer=""
-    if [ "$remote" -eq 1 ]; then
-      # stdin is the script itself under curl | bash, so ask the terminal.
-      { read -r answer < /dev/tty; } 2>/dev/null || true
-    else
-      read -r answer || true
-    fi
+    printf 'These existing files in %s will change:\n%s' "$target" "$changes"
+    ask "Continue? [y/N] " || true
     case "$answer" in
       [yY]|[yY][eE][sS]) ;;
       *) echo; die "nothing was changed. Use --force to replace without asking." ;;
@@ -220,8 +350,10 @@ main() {
   done
   chmod +x "$stage/.github/hooks/log-subagent.sh" "$stage/.github/hooks/snapshot.sh"
 
-  # The marker holds the .gitignore lines we added and a fingerprint of each file, for uninstall.
+  # The marker holds the .gitignore lines we added and a fingerprint of each file, for uninstall,
+  # and the models you chose, for updates.
   if [ -e "$target/$MARKER" ]; then marker | grep -xF "$IGNORES" > "$stage/$MARKER" || true; fi
+  printf '%s' "$choices" >> "$stage/$MARKER"
   for f in $FILES; do fingerprint "$stage" "$f" >> "$stage/$MARKER"; done
   for line in $IGNORES; do
     if ! grep -qxF -e "$line" -e "$line"$'\r' "$stage/.gitignore" 2>/dev/null; then
@@ -254,10 +386,12 @@ Installed in $target
 Next steps:
   1. Fill in $INSTRUCTIONS with your real build, test and lint commands.
   2. Start (or restart) Copilot from the project folder:  copilot
-  3. Pick the working model, never Auto:                  /model claude-sonnet-5.5
+  3. Pick the working model, never Auto:                  /model $worker
   4. Pick a mode:                                         /agent
        orchestrator-antigravity   everyday work, lowest cost
-       orchestrator-careful       risky work: Sonnet and Opus both review
+       orchestrator-careful       risky work: two reviewers instead of one
+
+To change the models later, run the installer again with --models.
 NEXT
 }
 

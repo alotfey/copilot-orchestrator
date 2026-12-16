@@ -44,7 +44,8 @@ marker() { tr -d '\r' < "$target/$MARKER"; }
 # Stops on anything in the marker that no version of this installer writes.
 check_marker() {
   local other
-  other="$(marker | grep -vxF "$IGNORES" | grep -vxE '\.github/(agents|hooks)/[a-z.-]+ [0-9]+ [0-9]+' || true)"
+  other="$(marker | grep -vxF "$IGNORES" | grep -vxE '\.github/(agents|hooks)/[a-z.-]+ [0-9]+ [0-9]+' |
+    grep -vxE 'model (worker|reviewer|reviewer-opus) [A-Za-z0-9._:/@+-]+' || true)"
   [ -z "$other" ] || die "$MARKER has content this project didn't write. Nothing was changed."
 }
 

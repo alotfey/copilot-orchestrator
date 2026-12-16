@@ -1,6 +1,6 @@
 ---
 name: orchestrator-antigravity
-description: ANTIGRAVITY mode. Everyday work at the lowest cost. Sonnet does the whole job, then a second Sonnet with fresh eyes reviews every changed line and runs its own tests, and the first one fixes what it finds.
+description: ANTIGRAVITY mode. Everyday work at the lowest cost. One model does the whole job, then a reviewer with fresh eyes checks every changed line and runs its own tests, and the first one fixes what it finds.
 model: ["claude-sonnet-5.5", "anthropic/claude-sonnet-5.5"]
 model-policy: "required"
 reasoning-effort: "medium"
