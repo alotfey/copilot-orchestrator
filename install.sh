@@ -49,7 +49,8 @@ main() {
   [ -d "$target" ] || die "project folder not found: $target"
   target="$(cd "$target" && pwd -P)"
 
-  if [ -n "$script" ] && [ -f "$script" ]; then
+  # When piped, some bash versions report bash's own path here, so look for the template too.
+  if [ -f "$script" ] && [ -d "$(dirname "$script")/template/.github" ]; then
     root="$(cd "$(dirname "$script")" && pwd -P)"
     [ "$target" != "$root" ] || die "that is the installer's own folder. Pass your project's path: ./install.sh /path/to/project"
   else
