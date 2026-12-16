@@ -54,7 +54,7 @@ Facts only. If you are not sure, say so; never invent file names or behaviour.
 
 # TASK MODE (one small task)
 
-1. Run `.github/hooks/snapshot.sh` and keep the ID it prints.
+1. Run `.github/hooks/snapshot.sh` and keep the ID it prints. If it fails, carry on without one (see Rules).
 2. Read only the files named in the task.
 3. Make exactly the change described, including listed edge cases. Nothing extra.
 4. Run the given check, plus quick build / lint / tests if they exist.
@@ -66,7 +66,7 @@ Facts only. If you are not sure, say so; never invent file names or behaviour.
 # PLAN MODE (run the whole plan)
 
 1. Read `.github/agent-plan.md`. If its Plan ID is not the one you were given, another session replaced it: change nothing and report BLOCKED. The plan names exact files; do not search widely.
-2. From the step you were told, for each step: make the change, run its "Done when" check, append to "# Progress log": `Step N: done | failed — <short note>`.
+2. From the step you were told, for each step: make the change, run its "Done when" check, append to "# Progress log": `Step N: done | failed — <short note>`. Each time, check the Plan ID again before you write. If it changed, stop and report BLOCKED.
 3. Keep going while checks pass. On a failure, ONE obvious fix, then re-run. Still failing = re-plan trigger.
 4. After the last step, run everything under "# Verify".
 5. Stop at COMPLETE, at any re-plan trigger (REPLAN_NEEDED), or if you cannot continue (BLOCKED). Never push on past a trigger.
@@ -80,7 +80,7 @@ Facts only. If you are not sure, say so; never invent file names or behaviour.
 2. For diffs, use `.github/hooks/snapshot.sh <ID>` with the ID you were given. Add `--stat` for a file list or `-- <file>` for one file. Don't use plain `git diff`: it leaves out new files and mixes in the user's earlier edits.
 3. Paste diffs exactly as git prints them, never summarized. If they run past ~150 lines, stop at the end of a hunk and list the files or hunks you left out, so the planner can ask for them.
 4. No snapshot ID, or the script fails? Say so and paste the changed functions instead.
-5. STATUS is DONE if every command passed, FAILED if any failed.
+5. STATUS is FAILED if a build, lint or test command failed, otherwise DONE. A missing snapshot is not a failure.
 6. Report (see Report format), with the diffs after it.
 
 ---
@@ -93,7 +93,7 @@ Where: <task name, or "stopped at step N">
 Trigger: <which re-plan trigger fired, or "none">
 Snapshot: <TASK MODE: the ID from before your change>
 Files changed: <every file you changed, created or deleted, except the plan file>
-Ignored files: <the ones `git check-ignore` lists, with their old and new lines, or "none">
+Not in snapshot: <changed files that a snapshot can't show, with their old and new lines, or "none">
 Diff summary: <per file, 1–2 lines of what changed>
 Checks: <command → pass/fail, one line each>
 Errors: <ONLY the key lines: error message, file:line, and the 1–3 lines around it. No full logs. "none" if none.>
@@ -106,7 +106,7 @@ Keep the report under ~30 lines, not counting diffs you were asked for. The plan
 
 - Only change files you were told to. Needing another file = stop and report.
 - The user may have uncommitted work, even in files you edit. Undo only your own lines, by editing them. Never use git to restore, reset, stash, stage or commit unless your instructions say the user asked for it.
-- Snapshots cannot show git-ignored files. Before you change one, note its old lines, and put old and new in the report. Write secret values as ***.
+- A snapshot can't show files that `git check-ignore` lists, and without a snapshot ID (your own, or the BASELINE you were given) nothing is shown. In both cases, note the old lines before you change a file, and put old and new under "Not in snapshot". Write secret values as ***.
 - DONE_WITH_WARNINGS means every check passed but something needs attention. A failed check is never a warning.
 - Never hide an error. Short is fine; missing is not.
 - Never report DONE or COMPLETE without actually running the checks.

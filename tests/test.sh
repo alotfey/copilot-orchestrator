@@ -12,6 +12,10 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { echo "ok - $*"; }
 refute() { if "$@" > /dev/null 2>&1; then fail "should have failed: $*"; fi; }
 
+shared() { sed -n '/^# --- Shared/,/^# --- End/p' "$repo/$1"; }
+[ -n "$(shared install.sh)" ] && [ "$(shared install.sh)" = "$(shared uninstall.sh)" ] || fail "the shared blocks differ"
+ok "install.sh and uninstall.sh share the same undo code"
+
 p="$work/my project" # the space is deliberate
 gh="$p/.github"
 mkdir "$p"
@@ -205,7 +209,120 @@ for f in .github .github/agents .github/hooks .gitignore; do
   chmod u+w "$p/$f"
   diff -r "$work/before" "$p" || fail "uninstall stopped half way ($f read-only)"
 done
-ok "uninstall removes nothing if something is read-only"
+chmod 600 "$p/.github/hooks" # writable, but its files can't be reached
+refute uninstall "$p"
+chmod 755 "$p/.github/hooks"
+chmod 200 "$p/.gitignore"
+refute uninstall "$p"
+chmod 644 "$p/.gitignore"
+diff -r "$work/before" "$p" || fail "uninstall stopped half way"
+ok "uninstall removes nothing if something can't be read or changed"
+
+# Every move fails or is interrupted in turn. The project must look the same afterwards.
+mkdir "$work/mvbin"
+cat > "$work/mvbin/mv" <<'FAKE'
+#!/bin/sh
+n=$(($(cat "$COUNT") + 1))
+echo "$n" > "$COUNT"
+if [ "$n" -eq "$FAIL_AT" ]; then
+  [ "$HOW" != fail ] || exit 1
+  kill -s "$HOW" "$PPID"
+fi
+exec /bin/mv "$@"
+FAKE
+chmod +x "$work/mvbin/mv"
+list() { (cd "$1" && find . -exec ls -ld {} + | awk '{ print $1, $NF }' | sort); }
+mkdir -p "$work/from-fresh/.github/hooks" "$work/from-install"
+printf 'mine/\n\n' > "$work/from-fresh/.gitignore"
+chmod 600 "$work/from-fresh/.gitignore"
+install "$work/from-install" > /dev/null
+cp -R "$work/from-install" "$work/from-upgrade"
+echo old > "$work/from-upgrade/.github/agents/implementer.agent.md"
+echo old > "$work/from-upgrade/.github/agents/orchestrator.agent.md"
+p="$work/undo"
+count=0
+for from in fresh upgrade install; do
+  case "$from" in install) cmd="uninstall.sh --force --all" ;; *) cmd="install.sh --force" ;; esac
+  for how in fail INT TERM HUP; do
+    at=1
+    while :; do
+      rm -rf "${p:?}"
+      cp -Rp "$work/from-$from" "$p"
+      echo 0 > "$work/count"
+      # shellcheck disable=SC2086 # $cmd is a script name and its options
+      if PATH="$work/mvbin:$PATH" COUNT="$work/count" FAIL_AT=$at HOW=$how "$BASH" "$repo/"$cmd "$p" > /dev/null 2>&1; then break; fi
+      diff -r "$work/from-$from" "$p" || fail "not undone: $from, $how at move $at"
+      [ "$(list "$work/from-$from")" = "$(list "$p")" ] || fail "permissions changed: $from, $how at move $at"
+      at=$((at + 1))
+      count=$((count + 1))
+    done
+    [ "$at" -gt 7 ] || fail "only $((at - 1)) moves tested: $from, $how"
+  done
+done
+ok "installs, upgrades and uninstalls are undone after a failure ($count cases)"
+
+# Someone edits a file while the installer is moving files.
+cat > "$work/mvbin/mv" <<'FAKE'
+#!/bin/sh
+if [ ! -e "$ONCE" ]; then
+  : > "$ONCE"
+  echo "my edit" >> "$EDIT"
+fi
+exec /bin/mv "$@"
+FAKE
+for f in .gitignore .github/copilot-instructions.md .github/agents/implementer.agent.md .github/hooks/snapshot.sh; do
+  rm -rf "${p:?}" "${work:?}/once"
+  mkdir "$p"
+  echo mine > "$p/.gitignore"
+  case "$f" in */agents/*|*/hooks/*) install "$p" > /dev/null ;; esac
+  if PATH="$work/mvbin:$PATH" ONCE="$work/once" EDIT="$p/$f" "$BASH" "$repo/install.sh" "$p" > "$work/out" 2>&1; then fail "install ignored an edit to $f"; fi
+  [ "$(tail -n 1 "$p/$f")" = "my edit" ] || fail "lost an edit to $f"
+done
+ok "edits made during an install are kept"
+
+p="$work/bytes"
+for kind in utf16le utf16be nul; do
+  rm -rf "${p:?}"
+  mkdir "$p"
+  case "$kind" in
+    utf16le) printf '\377\376m\000y\000/\000\n\000' ;;
+    utf16be) printf '\376\377\000m\000y\000/\000\n' ;;
+    nul) printf 'my/\n\000\nother/\n' ;;
+  esac > "$work/ignore"
+  install "$p" > /dev/null
+  cat "$work/ignore" > "$p/.gitignore"
+  refute uninstall --force --all "$p"
+  cmp "$work/ignore" "$p/.gitignore"
+  [ -e "$p/.github/agents/implementer.agent.md" ] || fail "uninstall removed files before refusing"
+  rm -rf "${p:?}/.github"
+  refute install "$p"
+  cmp "$work/ignore" "$p/.gitignore"
+  [ ! -e "$p/.github" ] || fail "install changed the project before refusing"
+done
+rm -rf "${p:?}"
+mkdir "$p"
+printf '# caf\351 \303\251 \331\205\nmy/\n' > "$work/ignore" # Latin-1 and UTF-8 letters
+cp "$work/ignore" "$p/.gitignore"
+install "$p" > /dev/null
+uninstall --all "$p" > /dev/null
+cmp "$work/ignore" "$p/.gitignore"
+ok ".gitignore is kept byte for byte, and refused if it is not text"
+
+p="$work/notes"
+mkdir "$p"
+install "$p" > /dev/null
+for text in "my own notes" ".github/agents/implementer.agent.md not-a-number 1" "../../outside 1 2"; do
+  echo "$text" >> "$p/.github/.copilot-orchestrator"
+  rm -rf "${work:?}/before"
+  cp -R "$p" "$work/before"
+  refute install --force "$p"
+  refute uninstall --force --all "$p"
+  diff -r "$work/before" "$p" || fail "changed a project with an unknown marker"
+  sed '$d' "$work/before/.github/.copilot-orchestrator" > "$p/.github/.copilot-orchestrator"
+done
+: > "$p/.github/.copilot-orchestrator" # what older versions wrote if .gitignore already had the lines
+install "$p" > /dev/null
+ok "a marker with unknown content is left alone"
 
 p="$work/snap"
 snap="$repo/template/.github/hooks/snapshot.sh"

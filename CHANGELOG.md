@@ -1,5 +1,22 @@
 # Changelog
 
+## v1.2.3 - 2026-12-15
+
+Scripts
+
+- If an install, update or uninstall fails or is interrupted at any step, your files are put back as they were, including permissions and empty folders
+- A `.gitignore` that is not plain text, such as UTF-16, is left alone and the script stops. Before, uninstall could destroy it
+- Edits you make while the installer is running are kept, and the install stops. v1.2.2 could overwrite them
+- A `.github/.copilot-orchestrator` file with content this project didn't write is left alone. Before, it was overwritten
+- `uninstall.sh` no longer reports success when it couldn't reach the files
+
+Agents
+
+- A missing snapshot is no longer treated as broken code. The review uses old and new lines from the report instead
+- A plan that ran out of repairs is marked `failed`, not `done`
+- Only a finished plan with a Plan ID can be replaced without asking, and the ID is checked again before each edit
+- `orchestrator-careful` no longer asks for diffs of git-ignored files, which can't exist
+
 ## v1.2.2 - 2026-12-15
 
 Scripts

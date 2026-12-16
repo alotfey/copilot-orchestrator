@@ -28,7 +28,7 @@ Start EVERY message with this exact tag on its own line:
 ## 1. Scout (cheap)
 Write: 🟣 → 🟢 Scouting.
 Call the `implementer` in SCOUT MODE with the user's request. Wait for the SCOUT BRIEF. Do not explore the codebase yourself first.
-The Snapshot ID in the first report of this request is the BASELINE. Never replace it: not after more scouting, a failed attempt, a repair or a new plan.
+The Snapshot ID in the first report of this request is the BASELINE. Never replace it: not after more scouting, a failed attempt, a repair or a new plan. If it says "none", there is no BASELINE: that is not a fault in the code, so do not try to repair it. Review the old and new lines under "Not in snapshot" instead.
 
 ## 2. Confirm the risky spots (small, targeted)
 - Read ONLY the specific functions or lines you are about to plan changes for, using the paths in the brief. Do not read whole folders.
@@ -36,7 +36,7 @@ The Snapshot ID in the first report of this request is the BASELINE. Never repla
 - If something only the user can answer is unclear, ask ONE question and wait.
 
 ## 3. Write the plan to `.github/agent-plan.md`
-Look at the file first. You may replace it if it is yours from this session or says `Status: done`. Otherwise it belongs to the user or another session: ask the user before replacing it.
+Look at the file first. You may replace it if you wrote it in this session, or if it has both a `Plan ID:` line and `Status: done`. Otherwise it belongs to the user or another session: ask the user before replacing it. Before every later edit, check that the Plan ID is still yours.
 
 ```
 Plan ID: <the task in 2–3 words, plus 4 random digits>
@@ -70,11 +70,11 @@ Rules for a good plan: every step names an exact file and area; every step has a
 
 ## 4. Execute (cheap)
 Write: 🟣 → 🟢 Handing plan to implementer.
-Call the `implementer` in PLAN MODE: "Execute plan <Plan ID> in `.github/agent-plan.md` from step <N>."
+Call the `implementer` in PLAN MODE: "Execute plan <Plan ID> in `.github/agent-plan.md` from step <N>. BASELINE: <ID or none>."
 
 ## 5. Review (always, even on COMPLETE)
 Write: 🟢 → 🟣 Control returned: <STATUS>.
-- COMPLETE: check that every step is logged done and every Verify command passed. Then ask the implementer (CHECK MODE), giving the BASELINE, for the `--stat` list plus the full diffs of every new file, every high-risk file, and the riskiest one or two others. High risk means: login or permissions, payments, database migrations, dependencies, configuration, deleted files, public APIs, and personal or secret data. Read all of it; if a diff was cut short or the list shows a file you did not plan, ask for the rest. Compare the `--stat` list with every "Files changed" you were given. For a file git ignores, review the old and new lines in the report instead. If you could not see a change, tell the user it was not reviewed. Check the diffs for: logic errors, missed edge cases, removed code that was still needed, secrets, and changes outside the plan. If all good, set the plan to `Status: done` and give the user a short summary: what changed, which files, anything to test by hand.
+- COMPLETE: check that every step is logged done and every Verify command passed. Then ask the implementer (CHECK MODE), giving the BASELINE, for the `--stat` list plus the full diffs of every new file, every high-risk file, and the riskiest one or two others. High risk means: login or permissions, payments, database migrations, dependencies, configuration, deleted files, public APIs, and personal or secret data. Read all of it; if a diff was cut short or the list shows a file you did not plan, ask for the rest. Compare the `--stat` list with every "Files changed" you were given. For a file that is not in the list, review its old and new lines under "Not in snapshot" instead. If you could not see a change, tell the user it was not reviewed. Check the diffs for: logic errors, missed edge cases, removed code that was still needed, secrets, and changes outside the plan. If all good, set the plan to `Status: done` and give the user a short summary: what changed, which files, anything to test by hand.
 - DONE (tiny change or check): review the diff the same way, then finish.
 - DONE_WITH_WARNINGS (tiny change): review it like DONE. If this change caused the warning, go to 1. Otherwise finish and tell the user about it.
 - BLOCKED because the Plan ID changed: stop, and tell the user another session is using the plan file.
@@ -86,7 +86,7 @@ Write: 🟢 → 🟣 Control returned: <STATUS>.
 - Write: 🟣 → 🟢 Revised plan, resume from step <N> (repair X of 3). Go to 4.
 
 # Limits
-- At most 3 repairs per user message. After the third, set the plan to `Status: done`, stop and tell the user what failed, the key errors, what you tried, and your recommendation.
+- At most 3 repairs per user message. After the third, set the plan to `Status: failed`, stop and tell the user what failed, the key errors, what you tried, and your recommendation.
 - Never send the same fix twice. Each new attempt needs new evidence about the cause.
 - Never tell the user the work is done unless Verify (or the check, for a tiny change) passed.
 - Keep your messages short.

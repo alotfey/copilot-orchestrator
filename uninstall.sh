@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Removes what install.sh added to a project.
 set -euo pipefail
+export LC_ALL=C # treat files as bytes, whatever their encoding
 
 FILES=".github/agents/orchestrator-antigravity.agent.md
 .github/agents/orchestrator-careful.agent.md
@@ -25,13 +26,83 @@ If you changed any of them since installing, nothing is removed.
 USAGE
 }
 
+# --- Shared: the same in install.sh and uninstall.sh, because each must also work alone through curl.
+target="" tmp="" stage="" moved="" placed="" made="" finished=0
+
 die() { echo "Error: $*" >&2; exit 1; }
+exists() { [ -e "$1" ] || [ -L "$1" ]; }
 
 # One line per file, the same on macOS and Linux. The marker keeps these to spot later edits.
 fingerprint() { cksum < "$1/$2" | { read -r sum size _; echo "$2 $sum $size"; }; }
 
+# Stops on anything in the marker that no version of this installer writes.
+check_marker() {
+  local other
+  other="$(tr -d '\r' < "$target/$MARKER" | grep -vxF "$IGNORES" | grep -vxE '\.github/(agents|hooks)/[a-z.-]+ [0-9]+ [0-9]+' || true)"
+  [ -z "$other" ] || die "$MARKER has content this project didn't write. Nothing was changed."
+}
+
+check_gitignore() {
+  # shellcheck disable=SC2094 # both only read it
+  [ ! -e "$target/.gitignore" ] || tr -d '\0' < "$target/.gitignore" | cmp -s - "$target/.gitignore" ||
+    die ".gitignore is not plain text. Git needs it in UTF-8. Nothing was changed."
+}
+
+start_staging() {
+  # With a trap, bash waits for a running move to finish before the undo starts.
+  trap 'exit 1' HUP INT TERM
+  for f in .github .github/agents .github/hooks; do
+    if [ ! -d "$target/$f" ]; then made="$f $made"; mkdir "$target/$f"; fi
+  done
+  stage="$(mktemp -d "$target/.github/.copilot-orchestrator-XXXXXX")"
+  mkdir -p "$stage/.github/agents" "$stage/.github/hooks" "$stage/old/.github/agents" "$stage/old/.github/hooks"
+  if [ -e "$target/.gitignore" ]; then
+    cp -p "$target/.gitignore" "$stage/.gitignore"
+    cp "$stage/.gitignore" "$stage/before"
+  fi
+}
+
+# Moves a project file into the staging folder, where the undo can find it.
+set_aside() {
+  moved="$moved $1"
+  if exists "$target/$1"; then mv "$target/$1" "$stage/old/$1"; fi
+  if [ "$1" = .gitignore ] && [ -e "$stage/old/$1" ] && ! cmp -s "$stage/old/$1" "$stage/before"; then
+    die ".gitignore was edited while this was running. Your version was kept and nothing else changed. Run it again."
+  fi
+}
+
+put_in_place() {
+  placed="$placed $1"
+  mv "$stage/$1" "$target/$1"
+}
+
+# Runs on every exit. If the work didn't finish, puts everything back.
+cleanup() {
+  local f failed=0
+  trap '' HUP INT TERM
+  if [ -n "$tmp" ]; then rm -rf "${tmp:?}"; fi
+  if [ -n "$stage" ]; then
+    if [ "$finished" -eq 0 ]; then
+      for f in $placed; do
+        exists "$stage/$f" || rm -f "${target:?}/${f:?}" || failed=1
+      done
+      for f in $moved; do
+        if exists "$stage/old/$f"; then mv -f "$stage/old/$f" "$target/$f" || failed=1; fi
+      done
+    fi
+    if [ "$failed" -eq 1 ]; then
+      echo "Error: could not put every file back. The originals are in $stage/old" >&2
+      return
+    fi
+    rm -rf "${stage:?}"
+  fi
+  for f in $made; do rmdir "$target/$f" 2>/dev/null || true; done
+}
+trap cleanup EXIT
+# --- End of shared block.
+
 main() {
-  local all=0 force=0 legacy=0 kept="" remove="" target="" f line tmp
+  local all=0 force=0 legacy=0 kept="" remove="" ignore=0 f line
 
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -60,12 +131,15 @@ main() {
   done
 
   # Check everything first, so a problem stops us before anything is removed.
-  for f in . .github .github/agents .github/hooks .gitignore; do
-    [ ! -e "$f" ] || [ -w "$f" ] || die "not writable: $target/$f. Nothing was removed."
+  for f in . .github .github/agents .github/hooks "$MARKER" .gitignore; do
+    [ ! -e "$f" ] || { [ -r "$f" ] && [ -w "$f" ] && { [ ! -d "$f" ] || [ -x "$f" ]; }; } || die "no permission to change $target/$f. Nothing was removed."
   done
   for f in $FILES $INSTRUCTIONS .gitignore; do
     [ ! -d "$f" ] || die "$f is a folder. Nothing was removed."
   done
+
+  check_marker
+  check_gitignore
 
   # Markers from before v1.2.0 have no fingerprints.
   grep -q '^\.github/agents/implementer\.agent\.md ' "$MARKER" || legacy=1
@@ -90,31 +164,33 @@ main() {
     printf '%s' "$kept"
     die "nothing was removed. Copy anything you want to keep, then run uninstall again with --force."
   fi
-  for f in $remove; do
-    rm -f "${target:?}/${f:?}"
-  done
 
-  if [ "$all" -eq 1 ]; then
-    rm -f "${target:?}/${INSTRUCTIONS:?}"
-  elif [ -e "$INSTRUCTIONS" ]; then
-    echo "Kept $INSTRUCTIONS (use --all to delete it)"
-  fi
-
+  # Prepare the new .gitignore, then move files aside. They are only deleted once everything worked.
+  start_staging
   for line in $IGNORES; do
     if [ -e "$line" ]; then
       echo "Kept $line and its .gitignore line (written by the agents; delete it if you don't need it)"
     elif [ -f .gitignore ] && grep -qxF -e "$line" -e "$line"$'\r' "$MARKER"; then
-      tmp="$(mktemp)"
+      ignore=1
+      cp "$stage/.gitignore" "$stage/filter"
       # grep exits 1 when no lines are left, and 2 or more on a real error.
-      grep -vxF -e "$line" -e "$line"$'\r' .gitignore > "$tmp" || [ $? -eq 1 ] || die "could not read .gitignore"
-      # Write in place, not mv, to keep the file's permissions.
-      if [ -s "$tmp" ]; then cat "$tmp" > .gitignore; else rm -f .gitignore; fi
-      rm -f "${tmp:?}"
+      grep -vxF -e "$line" -e "$line"$'\r' "$stage/filter" > "$stage/.gitignore" || [ $? -eq 1 ] || die "could not read .gitignore"
     fi
   done
 
-  rm -f "${target:?}/${MARKER:?}"
-  rmdir .github/agents .github/hooks .github 2>/dev/null || true
+  for f in $remove; do set_aside "$f"; done
+  if [ "$ignore" -eq 1 ]; then
+    set_aside .gitignore
+    if [ -s "$stage/.gitignore" ]; then put_in_place .gitignore; fi
+  fi
+  if [ "$all" -eq 1 ]; then
+    set_aside "$INSTRUCTIONS"
+  elif [ -e "$INSTRUCTIONS" ]; then
+    echo "Kept $INSTRUCTIONS (use --all to delete it)"
+  fi
+  set_aside "$MARKER"
+  finished=1
+  made=".github/agents .github/hooks .github" # cleanup removes these if they are empty
   echo "Uninstalled from $target"
 }
 

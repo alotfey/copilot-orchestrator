@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installs or updates the two-model Copilot CLI agents in a project.
 set -euo pipefail
+export LC_ALL=C # treat files as bytes, whatever their encoding
 
 REPO="alotfey/copilot-orchestrator"
 FILES=".github/agents/orchestrator-antigravity.agent.md
@@ -27,23 +28,80 @@ An existing $INSTRUCTIONS is never overwritten.
 USAGE
 }
 
+# --- Shared: the same in install.sh and uninstall.sh, because each must also work alone through curl.
+target="" tmp="" stage="" moved="" placed="" made="" finished=0
+
 die() { echo "Error: $*" >&2; exit 1; }
+exists() { [ -e "$1" ] || [ -L "$1" ]; }
 
 # One line per file, the same on macOS and Linux. The marker keeps these to spot later edits.
 fingerprint() { cksum < "$1/$2" | { read -r sum size _; echo "$2 $sum $size"; }; }
 
-target=""
-tmp=""
-stage=""
-cleanup() {
-  if [ -n "$tmp" ]; then rm -rf "${tmp:?}"; fi
-  if [ -n "$stage" ]; then
-    rm -rf "${stage:?}"
-    # After a failed first install these are empty. Otherwise rmdir leaves them alone.
-    rmdir "$target/.github/agents" "$target/.github/hooks" "$target/.github" 2>/dev/null || true
+# Stops on anything in the marker that no version of this installer writes.
+check_marker() {
+  local other
+  other="$(tr -d '\r' < "$target/$MARKER" | grep -vxF "$IGNORES" | grep -vxE '\.github/(agents|hooks)/[a-z.-]+ [0-9]+ [0-9]+' || true)"
+  [ -z "$other" ] || die "$MARKER has content this project didn't write. Nothing was changed."
+}
+
+check_gitignore() {
+  # shellcheck disable=SC2094 # both only read it
+  [ ! -e "$target/.gitignore" ] || tr -d '\0' < "$target/.gitignore" | cmp -s - "$target/.gitignore" ||
+    die ".gitignore is not plain text. Git needs it in UTF-8. Nothing was changed."
+}
+
+start_staging() {
+  # With a trap, bash waits for a running move to finish before the undo starts.
+  trap 'exit 1' HUP INT TERM
+  for f in .github .github/agents .github/hooks; do
+    if [ ! -d "$target/$f" ]; then made="$f $made"; mkdir "$target/$f"; fi
+  done
+  stage="$(mktemp -d "$target/.github/.copilot-orchestrator-XXXXXX")"
+  mkdir -p "$stage/.github/agents" "$stage/.github/hooks" "$stage/old/.github/agents" "$stage/old/.github/hooks"
+  if [ -e "$target/.gitignore" ]; then
+    cp -p "$target/.gitignore" "$stage/.gitignore"
+    cp "$stage/.gitignore" "$stage/before"
   fi
 }
+
+# Moves a project file into the staging folder, where the undo can find it.
+set_aside() {
+  moved="$moved $1"
+  if exists "$target/$1"; then mv "$target/$1" "$stage/old/$1"; fi
+  if [ "$1" = .gitignore ] && [ -e "$stage/old/$1" ] && ! cmp -s "$stage/old/$1" "$stage/before"; then
+    die ".gitignore was edited while this was running. Your version was kept and nothing else changed. Run it again."
+  fi
+}
+
+put_in_place() {
+  placed="$placed $1"
+  mv "$stage/$1" "$target/$1"
+}
+
+# Runs on every exit. If the work didn't finish, puts everything back.
+cleanup() {
+  local f failed=0
+  trap '' HUP INT TERM
+  if [ -n "$tmp" ]; then rm -rf "${tmp:?}"; fi
+  if [ -n "$stage" ]; then
+    if [ "$finished" -eq 0 ]; then
+      for f in $placed; do
+        exists "$stage/$f" || rm -f "${target:?}/${f:?}" || failed=1
+      done
+      for f in $moved; do
+        if exists "$stage/old/$f"; then mv -f "$stage/old/$f" "$target/$f" || failed=1; fi
+      done
+    fi
+    if [ "$failed" -eq 1 ]; then
+      echo "Error: could not put every file back. The originals are in $stage/old" >&2
+      return
+    fi
+    rm -rf "${stage:?}"
+  fi
+  for f in $made; do rmdir "$target/$f" 2>/dev/null || true; done
+}
 trap cleanup EXIT
+# --- End of shared block.
 
 # Everything runs from main so a partly downloaded script does nothing.
 main() {
@@ -77,12 +135,13 @@ main() {
     [ ! -L "$target/$f" ] || die "$f is a symbolic link, so installing could change files outside the project. Replace it with a real file or folder."
   done
   for f in . .github .github/agents .github/hooks; do
-    [ ! -e "$target/$f" ] || { [ -d "$target/$f" ] && [ -w "$target/$f" ]; } || die "not a writable folder: $target/$f"
+    [ ! -e "$target/$f" ] || { [ -d "$target/$f" ] && [ -w "$target/$f" ] && [ -x "$target/$f" ]; } || die "not a writable folder: $target/$f"
   done
   for f in $FILES $MARKER .gitignore; do
-    [ ! -e "$target/$f" ] || { [ -f "$target/$f" ] && [ -w "$target/$f" ]; } || die "not a writable file: $target/$f"
+    [ ! -e "$target/$f" ] || { [ -f "$target/$f" ] && [ -r "$target/$f" ] && [ -w "$target/$f" ]; } || die "not a readable and writable file: $target/$f"
   done
-
+  [ ! -e "$target/$MARKER" ] || check_marker
+  check_gitignore
   [ ! -d "$target/$OLD_AGENT" ] || die "$OLD_AGENT is a folder. Move it first."
 
   while [ -L "$script" ]; do
@@ -116,7 +175,7 @@ main() {
 "
     fi
   done
-  if [ -e "$target/$OLD_AGENT" ]; then
+  if exists "$target/$OLD_AGENT"; then
     changes="$changes  delete  $OLD_AGENT (old version)
 "
   fi
@@ -137,12 +196,9 @@ main() {
   fi
 
   # Build everything in a staging folder, then move it into place, so a failure changes nothing.
-  mkdir -p "$target/.github/agents" "$target/.github/hooks"
-  stage="$(mktemp -d "$target/.github/.copilot-orchestrator-XXXXXX")"
-  mkdir -p "$stage/.github/agents" "$stage/.github/hooks"
-
+  start_staging
   files="$FILES"
-  if [ -e "$target/$INSTRUCTIONS" ] || [ -L "$target/$INSTRUCTIONS" ]; then
+  if exists "$target/$INSTRUCTIONS"; then
     echo "Kept your existing $INSTRUCTIONS"
   else
     files="$FILES $INSTRUCTIONS"
@@ -155,7 +211,6 @@ main() {
   # The marker holds the .gitignore lines we added and a fingerprint of each file, for uninstall.
   grep -xF "$IGNORES" "$target/$MARKER" > "$stage/$MARKER" 2>/dev/null || true
   for f in $FILES; do fingerprint "$stage" "$f" >> "$stage/$MARKER"; done
-  if [ -e "$target/.gitignore" ]; then cp -p "$target/.gitignore" "$stage/.gitignore"; fi
   for line in $IGNORES; do
     if ! grep -qxF -e "$line" -e "$line"$'\r' "$stage/.gitignore" 2>/dev/null; then
       if [ -s "$stage/.gitignore" ] && [ -n "$(tail -c 1 "$stage/.gitignore")" ]; then
@@ -167,9 +222,18 @@ main() {
   done
 
   for f in $files "$MARKER" .gitignore; do
-    mv -f "$stage/$f" "$target/$f"
+    if [ "$f" = "$INSTRUCTIONS" ] && exists "$target/$f"; then
+      die "$f appeared during the install. Nothing was changed. Run it again."
+    fi
+    set_aside "$f"
+    # You agreed to replace the files in $changes. Any other one that differs now was just edited.
+    if [ "$f" != .gitignore ] && [ "$f" != "$MARKER" ] && [ -e "$stage/old/$f" ] && ! cmp -s "$stage/old/$f" "$stage/$f"; then
+      case "$changes" in *"replace $f"*) ;; *) die "$f was edited during the install. Your version was kept. Run it again." ;; esac
+    fi
+    put_in_place "$f"
   done
-  rm -f "${target:?}/${OLD_AGENT:?}"
+  set_aside "$OLD_AGENT"
+  finished=1
 
   cat <<NEXT
 
