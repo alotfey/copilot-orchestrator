@@ -1,30 +1,88 @@
 # copilot-orchestrator
 
-Claude Sonnet 5.5 does the work in GitHub Copilot CLI, and a reviewer with fresh eyes checks the real changes before the work is finished. For risky work, Claude Opus 5.5 reviews too. If something could not be checked or reviewed, the agents are told to say so.
+**Let a cheaper AI model write your code, and have a second one check it before you get it.**
 
-| Agent | Tag | What it does | Cost vs Opus 5.5 alone, measured with v1.3.0 |
-|---|---|---|---|
-| `orchestrator-antigravity` | 🟣 | Sonnet does the whole job. A second Sonnet reviews the real diff and tries to break it. The first one fixes what it finds | 51% less |
-| `orchestrator-careful` | 🔴 | The same, but Sonnet and Opus review at the same time, because they miss different things | 27% less |
-| `reviewer`, `reviewer-opus` | 🔵 | The reviewers. They have no edit tool. The orchestrators call them; you don't pick them yourself | |
+This project adds ready-made agents to [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli), GitHub's AI coding assistant for the terminal. You install them into your own project with one command, then ask for features and fixes as usual.
 
-### What was measured
+## What problem does it solve?
 
-The design was tuned on other tasks first. These three were kept back until the end, so it could not be fitted to them: a request batcher in Go, appointments with clock changes in Python, and JSON merge patches in JavaScript. December 2026, estimated from token counts at Anthropic's list prices, average per task.
+AI models make mistakes that look right: a forgotten edge case, a test that proves nothing, an amount that is rounded wrong. The model that wrote the code often misses its own mistakes. You can use the strongest model for everything, but that costs more, and it makes mistakes too.
 
-| Setup | Cost of all three | Time | Runs |
-|---|---|---|---|
-| Opus 5.5 alone | $2.03 | 580 s | 3 |
-| `orchestrator-antigravity` | $1.00 | 455 s | 8 |
-| `orchestrator-careful` | $1.48 | 680 s | 3 |
+Here, one model does the work, and a separate reviewer looks at it without knowing how the first one reasoned:
 
-**The agents now cost more than in this table**, because risky fixes get a second review. In a small test with three tasks, `orchestrator-antigravity` cost about 29% less than Opus alone, and `orchestrator-careful` cost about half more than Opus alone on its one task, which was all concurrent code. [The data, and what it doesn't show](benchmarks/README.md), such as reviews that couldn't run their own tests.
+1. **Claude Sonnet 5.5**, a mid-priced model, writes the code and tests, and runs your checks.
+2. **A reviewer** reads the changes and writes its own small tests to try to break them.
+3. Sonnet fixes what the reviewer found. Risky fixes, such as those about money or permissions, get a second review.
+4. You get a short summary. It should also say what was *not* checked or reviewed.
 
-**Mistakes.** 73 hidden tests checked these results. The only failures were times in formats that the task didn't clearly forbid: Opus alone accepted six of them, and antigravity mode one, in one of its three runs of that task. In nine earlier tasks, Opus alone made a real mistake in 3 of 18 runs, and Sonnet alone in 2 of 18. The reviewers exist to catch those: the review method was built on such mistakes, and careful mode uses two models because in testing each missed one that the other found.
+In one of our tests, the reviewer found that a new refund feature silently rounded amounts with very many digits, instead of rejecting them. All the tests had passed.
 
-These numbers are for the recommended models. [Other models](#choose-your-models) can do worse.
+## Is it for you?
 
-**This is a first signal, not proof.** The samples are small, your projects differ, and there may be mistakes nobody found. No setup can promise zero mistakes. [Check your own numbers](#check-your-savings).
+**Use it if**
+
+- you use Copilot CLI and want a second look at AI-written code before you read it yourself
+- you use Claude Opus for most work and want to spend less. In a small test, the everyday mode cost about 29% less than Opus alone
+- you often have unfinished work in your project. The agents are told to leave it alone, and the review shows only the new changes
+
+**Don't use it if**
+
+- **you want the lowest price.** Sonnet without a review is cheaper, and fine for small edits that you check yourself
+- **you are on Copilot Free or Student** and have no Claude API key. Those plans don't let you choose the model
+- **you use Windows, or Copilot only in an editor.** The agents were only tried in the terminal on macOS. The install scripts are tested on macOS and Linux
+- **you need a guarantee.** This is a young project with small tests. The agents follow written instructions, and sometimes they don't. You still have to review important code
+
+You don't need to fork it. Fork it only if you want to change the agents' instructions for yourself or your team.
+
+## Quick start
+
+You need [Copilot CLI and a plan or API key](#requirements) that can use Claude Sonnet 5.5.
+
+1. Go to your project and install the agents. The first time, it asks which models to use. Press Enter to keep the recommended ones:
+
+   ```bash
+   cd /path/to/project
+   ```
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/main/install.sh | bash
+   ```
+
+2. Optional, but it saves money on every request: write your test and build commands into `.github/copilot-instructions.md`.
+
+3. Start Copilot in the everyday mode. With your own API key, the model is `anthropic/claude-sonnet-5.5`:
+
+   ```bash
+   copilot --agent orchestrator-antigravity --model claude-sonnet-5.5
+   ```
+
+4. Ask for something, for example: *"Add a discount code to the checkout, with tests."*
+
+After a change, the summary should end with a line like this:
+
+```
+REVIEWS: first done; follow-up not needed; open: none; last edit reviewed: yes
+```
+
+If something is open, or the last edit wasn't reviewed, look at that part yourself. Not for you? [Uninstalling](#uninstall) removes everything except `copilot-instructions.md`, and that too with `--all`.
+
+## The two modes
+
+| You pick | What happens | Use it for |
+|---|---|---|
+| `orchestrator-antigravity` 🟣 | Sonnet works, and a second Sonnet reviews | Most work |
+| `orchestrator-careful` 🔴 | Sonnet works, and Sonnet and Opus 5.5 both review, because they miss different things | Payments, logins, data migrations. It can cost more than Opus alone |
+
+The reviewers (`reviewer` and `reviewer-opus`, 🔵) have no edit tool. The modes call them, so you don't pick them yourself. [Costs and details](#which-mode)
+
+## What is in this repository?
+
+| Path | What it is |
+|---|---|
+| `install.sh`, `uninstall.sh` | Add the agents to a project, update them, or remove them |
+| `template/.github/` | What gets installed: the agents' instructions, and small scripts that record your project's state before the agents start |
+| `tests/` | Tests for the scripts and the instructions |
+| `benchmarks/` | The measurements, and what they don't show |
 
 ## Requirements
 
@@ -35,7 +93,7 @@ These numbers are for the recommended models. [Other models](#choose-your-models
 
 ## Install
 
-Clone, then install into your project:
+The [quick start](#quick-start) uses the one-line install. You can also clone the repository, and install from there:
 
 ```bash
 git clone https://github.com/alotfey/copilot-orchestrator.git
@@ -43,7 +101,7 @@ cd copilot-orchestrator
 ./install.sh /path/to/project
 ```
 
-Or in one line, without cloning:
+Or in one line, for a project in another folder:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/main/install.sh | bash -s -- /path/to/project
@@ -176,6 +234,24 @@ Copilot doesn't count credits for these models, so don't rely on `/limits`. Set 
 | `orchestrator-careful` | Mistakes are costly: payments, authentication, data migrations, or code with few tests | about 49% **more** (1 run, concurrent code) | 27% less |
 
 The two versions were tested on different tasks, and these are very small samples, so they are no promise. Most of the cost of careful mode is the two kinds of review: $0.55 of $0.82 in that run. [Details](benchmarks/README.md)
+
+## What was measured
+
+The design was tuned on other tasks first. These three were kept back until the end, so it could not be fitted to them: a request batcher in Go, appointments with clock changes in Python, and JSON merge patches in JavaScript. December 2026, estimated from token counts at Anthropic's list prices, average per task.
+
+| Setup | Cost of all three | Time | Runs |
+|---|---|---|---|
+| Opus 5.5 alone | $2.03 | 580 s | 3 |
+| `orchestrator-antigravity` | $1.00 | 455 s | 8 |
+| `orchestrator-careful` | $1.48 | 680 s | 3 |
+
+**The agents now cost more than in this table**, because risky fixes get a second review. In a small test with three tasks, `orchestrator-antigravity` cost about 29% less than Opus alone, and `orchestrator-careful` cost about half more than Opus alone on its one task, which was all concurrent code. [The data, and what it doesn't show](benchmarks/README.md), such as reviews that couldn't run their own tests.
+
+**Mistakes.** 73 hidden tests checked these results. The only failures were times in formats that the task didn't clearly forbid: Opus alone accepted six of them, and antigravity mode one, in one of its three runs of that task. In nine earlier tasks, Opus alone made a real mistake in 3 of 18 runs, and Sonnet alone in 2 of 18. The reviewers exist to catch those: the review method was built on such mistakes, and careful mode uses two models because in testing each missed one that the other found.
+
+These numbers are for the recommended models. [Other models](#choose-your-models) can do worse.
+
+**This is a first signal, not proof.** The samples are small, your projects differ, and there may be mistakes nobody found. No setup can promise zero mistakes. [Check your own numbers](#check-your-savings).
 
 ## Check your savings
 
