@@ -1,5 +1,30 @@
 # Changelog
 
+## v1.5.0 - 2026-12-16
+
+Fixes from an outside review. The new instructions were only tried in six small runs, so the costs in the README are still from v1.3.0's tests.
+
+Installer
+
+- A model chosen by number keeps its provider. Before, choosing `anthropic/claude-sonnet-5.5` was saved as "recommended", and Copilot could use `claude-sonnet-5.5` and bill you through GitHub instead. If you chose a recommended model by number in v1.4.0, choose it again with `--models`
+- An update no longer names a model to start with as if it were your choice when it can't know who bills you
+- The model list is read with Perl's JSON parser, so spaces or another order in Copilot's reply don't matter
+
+Agents
+
+- The diff for the review goes into a new private file in the temp folder each time. Before, a failed save emptied `.github/agent-review.diff`, an old one could be reviewed by mistake, and a link there could overwrite another file
+- The snapshot is its own command before the first edit. If there is none, the agents must say so, not take a late one
+- Requests such as "review this and tell me what to change" are read-only again
+- Check results keep their exit status, so `test | tail` can't hide a failure. At most 3 repair rounds per request
+- Fixes that differ from what the reviewer said, or touch something risky, should get a short second look. In everyday mode that is at most one
+- Reviewers say whether their own test script ran and what they didn't read. They never probe live services or real data, and check large generated files with targeted commands
+- The template check tests each step of the instructions, and who can call each agent
+
+Documentation
+
+- Corrected the time of `orchestrator-antigravity`: 455 seconds, not "about 390". The wrong number left out a slow run
+- `benchmarks/` has the data behind the README's numbers and their limits
+
 ## v1.4.0 - 2026-12-16
 
 - The first install in a project lists the models your Copilot account can use, including those from your own API key, and lets you pick the worker, the reviewer and careful mode's second reviewer. Enter keeps the recommended model

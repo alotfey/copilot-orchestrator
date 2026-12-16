@@ -1,6 +1,6 @@
 # copilot-orchestrator
 
-Claude Sonnet 5.5 does the work in GitHub Copilot CLI, and a reviewer with fresh eyes checks every changed line before it is finished. For risky work, Claude Opus 5.5 reviews too.
+Claude Sonnet 5.5 does the work in GitHub Copilot CLI, and a reviewer with fresh eyes checks the real changes before the work is finished. For risky work, Claude Opus 5.5 reviews too. If something could not be checked or reviewed, the agents are told to say so.
 
 | Agent | Tag | What it does | Measured cost vs Opus 5.5 alone |
 |---|---|---|---|
@@ -10,13 +10,15 @@ Claude Sonnet 5.5 does the work in GitHub Copilot CLI, and a reviewer with fresh
 
 ### What was measured
 
-The design was tuned on other tasks first. These three were kept back until the end, so it could not be fitted to them: a request batcher in Go, appointments with clock changes in Python, and JSON merge patches in JavaScript. December 2026, Anthropic's API prices, average per run.
+The design was tuned on other tasks first. These three were kept back until the end, so it could not be fitted to them: a request batcher in Go, appointments with clock changes in Python, and JSON merge patches in JavaScript. December 2026, estimated from token counts at Anthropic's list prices, average per task.
 
 | Setup | Cost of all three | Time | Runs |
 |---|---|---|---|
 | Opus 5.5 alone | $2.03 | 580 s | 3 |
-| `orchestrator-antigravity` | $1.00 | about 390 s | 8 |
-| `orchestrator-careful` | $1.48 | not measured with its final time limits | 3 |
+| `orchestrator-antigravity` | $1.00 | 455 s | 8 |
+| `orchestrator-careful` | $1.48 | 680 s | 3 |
+
+The agents have changed since these runs, so your cost and time will differ. [The data, and what it doesn't show](benchmarks/README.md), such as reviews that couldn't run their own tests.
 
 **Mistakes.** 73 hidden tests checked these results. The only failures were times in formats that the task didn't clearly forbid: Opus alone accepted six of them, and antigravity mode one, in one of its three runs of that task. In nine earlier tasks, Opus alone made a real mistake in 3 of 18 runs, and Sonnet alone in 2 of 18. The reviewers exist to catch those: the review method was built on such mistakes, and careful mode uses two models because in testing each missed one that the other found.
 
@@ -28,6 +30,7 @@ These numbers are for the recommended models. [Other models](#choose-your-models
 
 - macOS or Linux
 - [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli) 1.0.115 or newer. Check with `copilot --version`, update with `copilot update`. This minimum comes from the [CLI changelog](https://github.com/github/copilot-cli/blob/main/changelog.md) (Opus 5.5 arrived in 1.0.89, the fallback model in 1.0.115), not from testing each version
+- Perl, only to [choose other models](#choose-your-models). macOS and most Linux systems have it
 - A Copilot plan that lets you choose the models. GitHub lists Claude Sonnet 5.5, which is all that `orchestrator-antigravity` needs, from Pro up. `orchestrator-careful` also needs Claude Opus 5.5, so Pro+ or higher. Free and Student only offer Auto, so the agents can't run there. See [GitHub's plans](https://docs.github.com/en/copilot/get-started/plans). Or [use your own Claude API key](#use-your-own-claude-api-key), which is how the agents were tested
 
 ## Install
@@ -49,7 +52,7 @@ curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/main/i
 To pin a version, use its tag in both places:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/v1.4.0/install.sh | bash -s -- --ref v1.4.0 /path/to/project
+curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/v1.5.0/install.sh | bash -s -- --ref v1.5.0 /path/to/project
 ```
 
 Then fill in `.github/copilot-instructions.md` in your project with your real build, test and lint commands. This saves credits on every run, because the agents stop searching for them.
@@ -61,7 +64,7 @@ The installer:
 - never overwrites an existing `copilot-instructions.md`
 - asks before replacing agent or hook files that differ (`--force` skips the question)
 - deletes agents from older versions (`orchestrator.agent.md`, and `implementer.agent.md` if this project installed it), after asking
-- adds `.github/agent-runs.log`, `.github/agent-review.diff` and `.github/agent-plan.md` (used by older versions) to your `.gitignore`
+- adds `.github/agent-runs.log`, and `.github/agent-review.diff` and `.github/agent-plan.md` from older versions, to your `.gitignore`
 - adds a small marker file, `.github/.copilot-orchestrator`, that updates and `uninstall.sh` need
 - checks folders and permissions first, and stops before changing anything if a target is read-only or a symbolic link
 
@@ -80,7 +83,7 @@ Reviewer, checks every change [Enter = claude-sonnet-5.5, recommended]:
 Second reviewer, careful mode only [Enter = claude-opus-5.5, recommended]:
 ```
 
-Press Enter three times if you are unsure. To choose again later:
+Press Enter three times if you are unsure and use only one of the two, a Copilot plan or your own key. To choose again later:
 
 ```bash
 ./install.sh --models /path/to/project
@@ -94,8 +97,9 @@ curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/main/i
 
 - **Only the recommended models were measured.** Don't use a small model as the worker: with Claude Haiku 5.5, both normal test runs skipped the review. It only ran when the request asked for it.
 - Careful mode works best with two different models as reviewers. `reviewer-opus` keeps its name if you give it another model.
-- Updates keep your choice. If you commit `.github`, everyone on the project shares it.
-- The list needs Copilot CLI, signed in. It sends no prompt, so it uses no credits, but it leaves an empty session in Copilot's history. If there is no list, you get the recommended models.
+- A number means exactly that model. `claude-sonnet-5.5` is billed by GitHub and `anthropic/claude-sonnet-5.5` by Anthropic, and updates never switch between them. If you press Enter without an earlier choice, the agents use the recommended model from Copilot if your plan has it, otherwise from your own key.
+- Updates keep your choice, and Enter does too. Type `r` to go back to the recommended models. If you commit `.github`, everyone on the project shares it.
+- The list needs Perl and Copilot CLI, signed in. It sends no prompt, so it uses no credits, but it leaves an empty session in Copilot's history. If there is no list, you get the recommended models.
 - There are no questions with `--force`, or in a script without a terminal, unless you add `--models`.
 
 ## Use
@@ -224,17 +228,18 @@ If the log, plan or diff file exists, it stays, along with its `.gitignore` line
 - **`reviewer-opus` won't start:** it uses `model-policy: "required"`, so Copilot refuses to run it if Opus isn't available, instead of quietly reviewing with another model. Pick another model for it with `--models`.
 - **Changes to an agent file have no effect:** restart Copilot. It only loads agents at start.
 - **Copilot prints "unknown fields ignored":** update these agents first, then Copilot with `copilot update`. Don't skip this warning: if a model setting is ignored, the review can run on the wrong model.
+- **The summary says a probe was blocked:** Copilot or you denied a command, so the reviewer only read the code. Run the tests it names yourself, or allow the command next time.
 - **The reviewer keeps finding a lot:** raise `reasoning-effort` in the orchestrator's file from `medium` to `high`. It costs more.
 
 ### Your uncommitted work
 
-Before the agents change anything, `.github/hooks/snapshot.sh` records the state of your project, so the review covers only what changed after that, even in files you were already editing. The diff it reviews is saved in `.github/agent-review.diff`. Anything you edit while the agents are working shows up in the review too, because git can't tell who made a change. The script doesn't stage or change your files. Files that git ignores don't show up, so Sonnet is told to give the reviewers those changes separately, with secret values hidden. Without a git repo there is no snapshot, and it is told to give them the old and new lines instead. The script stores a copy of new files that aren't ignored inside `.git` until git cleans up, so keep secrets in `.gitignore`.
+Before the agents change anything, `.github/hooks/snapshot.sh` records the state of your project, so the review covers only what changed after that, even in files you were already editing. The diff it reviews is saved in a new file in your system's temp folder, which only you can open and which your system deletes later. Anything you edit while the agents are working shows up in the review too, because git can't tell who made a change. The script doesn't stage or change your files. Files that git ignores don't show up, so Sonnet is told to give the reviewers those changes separately, with secret values hidden. Without a git repo there is no snapshot, and it is told to give them the old and new lines instead. The script stores a copy of new files that aren't ignored inside `.git` until git cleans up, so keep secrets in `.gitignore`.
 
 The agents are told to leave your edits alone. That is an instruction, not a guarantee, so commit first if the work matters.
 
 ### Two sessions at once
 
-Give each session its own [git worktree](https://git-scm.com/docs/git-worktree). Two sessions in one folder would edit the same files and overwrite each other's review file, `.github/agent-review.diff`.
+Give each session its own [git worktree](https://git-scm.com/docs/git-worktree). Two sessions in one folder would edit the same files, and each review would show the changes of both.
 
 ### Your edits to the agent files
 
@@ -242,7 +247,7 @@ An update replaces any edits you make to the agent files, after asking. To chang
 
 ## Development
 
-`tests/test.sh` tests both scripts in a temp folder, with a stand-in for Copilot. It needs Ruby. `ruby tests/check-template.rb` checks the agents and hooks, then breaks copies of them to prove the checks work. CI runs the tests on macOS and Ubuntu, along with shellcheck.
+`tests/test.sh` tests both scripts in a temp folder, with a stand-in for Copilot. It needs Ruby. `ruby tests/check-template.rb` checks the agents and hooks, then breaks copies of them to prove the checks work. It reads the files only, so it can't show that a model follows them. CI runs the tests on macOS and Ubuntu, along with shellcheck.
 
 ## References
 

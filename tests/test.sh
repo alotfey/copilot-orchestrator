@@ -23,6 +23,8 @@ read -r first
 read -r second
 printf '%s\n' "\$first" "\$second" > "$work/copilot-asked"
 echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+echo '{"jsonrpc":"2.0","method":"session/update","params":{"id":2,"text":"\\"id\\":2, \\"modelId\\":\\"fake\\""}}'
+echo 'not JSON'
 printf '{"jsonrpc":"2.0","id":2,"result":{"models":{"availableModels":[{"modelId":"auto","name":"Auto","description":"x"}'
 cat "$work/models"
 echo '],"currentModelId":"not-a-choice"}}}'
@@ -439,8 +441,53 @@ printf 'USER\nb\nc\nd\ne\nf\ng\nOTHER\n' > code # as a formatter or test might, 
 [ "$("$snap" "$reviewed" | grep '^[-+][^-+]')" = "-AGENT
 +OTHER" ] || fail "snapshot missed a change made after the review"
 [ "$index" = "$(cksum < .git/index)" ] || fail "snapshot changed the index"
+
+# Saving a diff for the reviewers. TMPDIR shows whether anything is left behind.
+mkdir "$work/tmp"
+save() { TMPDIR="$work/tmp" "$snap" --save "$@"; }
+saved() { sed -n 's/^SAVED: //p' "$work/out"; }
+echo precious > "$work/precious"
+mkdir -p .github
+ln -s "$work/precious" .github/agent-review.diff # where versions before v1.5.0 wrote
+list_before="$(git status --porcelain)"
+for bad in 1234567 "" "$id^"; do refute save "$bad"; done
+refute "$snap" --save
+[ -z "$(ls -A "$work/tmp")" ] || fail "a failed save left a file"
+save "$id" -W > "$work/out"
+diff "$(saved)" <("$snap" "$id" -W) || fail "saved the wrong diff"
+case "$(ls -ld "$(dirname "$(saved)")")" in drwx------*) ;; *) fail "other users can open the saved diff" ;; esac
+first="$(saved)"
+save "$id" -W > "$work/out"
+[ "$first" != "$(saved)" ] && [ -s "$first" ] || fail "reused an older file"
+state="$(sed -n 's/^REVIEWED STATE: //p' "$work/out")"
+echo later > later-fix
+save "$state" > "$work/out"
+[ "$(grep '^lines ' "$work/out" | sed 's/.*bytes: //')" = "a/later-fix b/later-fix" ] || fail "a follow-up shows more than the fix: $(cat "$work/out")"
+rm later-fix
+save "$state" > "$work/out"
+grep -q '^EMPTY: ' "$work/out" && [ -z "$(saved)" ] || fail "an empty diff was not reported"
+echo secret > ignored-file
+echo ignored-file >> .git/info/exclude
+save "$state" > "$work/out"
+grep -q '^EMPTY: ' "$work/out" || fail "an ignored file showed up"
+{ printf '{"a":"'; head -c 300000 /dev/zero | tr '\0' x; printf '"}\n'; } > data.min.json
+echo small > "z file"
+save "$state" > "$work/out"
+[ "$(wc -c < "$work/out")" -lt 1000 ] || fail "the list of files holds their content"
+big="$(sed -n 's/^lines \([0-9]*\)-\([0-9]*\), 3[0-9]* bytes: a.data.min.json .*/\1,\2/p' "$work/out")"
+last="$(sed -n 's/^lines \([0-9]*\)-\([0-9]*\), .*z file.*/\1,\2/p' "$work/out")"
+[ -n "$big" ] && [ "$(sed -n "${last}p" "$(saved)" | grep -c '^+small$')" = 1 ] || fail "wrong line numbers: $(cat "$work/out")"
+[ "$(sed -n "${last}p" "$(saved)" | wc -c)" -lt 1000 ] || fail "the line numbers of a small file include a large one"
+printf '#!/bin/sh\nexit 1\n' > "$work/tmp/mktemp"
+chmod +x "$work/tmp/mktemp"
+if PATH="$work/tmp:$PATH" "$snap" --save "$state" > "$work/out" 2>&1; then fail "saved without a temp folder"; fi
+grep -q SAVED "$work/out" && fail "claimed to save without a temp folder"
+[ "$(cat "$work/precious")" = precious ] || fail "wrote through a link"
+rm data.min.json "z file"
+[ "$list_before" = "$(git status --porcelain)" ] || fail "saving a diff changed or staged files"
+[ "$index" = "$(cksum < .git/index)" ] || fail "saving a diff changed the index"
 cd "$work"
-ok "snapshot shows only changes made after it"
+ok "snapshot shows only changes made after it, and saves them in a new private file"
 
 refute install "$work/missing"
 refute install --ref
@@ -476,7 +523,10 @@ chosen() { grep '^model ' "$p/.github/.copilot-orchestrator" || true; }
 same_agents() { diff -r -x .copilot-orchestrator "$repo/template/.github" "$p/.github" > /dev/null; }
 {
   entry claude-opus-5.5; entry claude-sonnet-5.5; entry blocked-model disabled; entry new-model unconfigured
-  entry 'bad|name&'; entry 'bad name'; entry 'local/qwen_3:7b'; printf ',{"modelId":"gpt-9","name":"x"}'
+  entry 'bad|name&'; entry 'bad name'; entry 'local/qwen_3:7b'
+  # Spaces, another order of the keys, and text that looks like a model.
+  printf ', { "_meta" : { "copilotEnablement" : "disabled" }, "modelId" : "blocked-too" }'
+  printf ', { "description" : "a } {\\"modelId\\":\\"fake\\"}", "modelId" : "gpt-9", "_meta" : null }'
 } > "$work/models"
 p="$work/models project"
 mkdir "$p"
@@ -519,12 +569,38 @@ diff -r "$work/models-kept" "$p" || fail "a stopped --models changed files"
 printf '\n\n\n' | install --models "$p" > "$work/out"
 diff -r "$work/models-kept" "$p" || fail "Enter did not keep the choice"
 grep -q 'Enter = gpt-9, your choice' "$work/out" || fail "did not show the current choice"
-printf 'r\n2\nR\n' | install --models --force "$p" > /dev/null
-same_agents && [ -z "$(chosen)" ] || fail "r, or picking a recommended model, should restore the template"
+printf 'r\nr\nR\n' | install --models --force "$p" > /dev/null
+same_agents && [ -z "$(chosen)" ] || fail "r should restore the template"
 printf '3\n3\n3\n' | install --models --force "$p" > /dev/null
 uninstall --all "$p" > /dev/null
 [ -z "$(ls -A "$p")" ] || fail "uninstall left files after a model choice"
 ok "--models can keep, change, reset and cancel, and uninstall still works"
+
+# The same model from Copilot and from your own API key. A number means exactly that one.
+for id in claude-sonnet-5.5 anthropic/claude-sonnet-5.5 claude-opus-5.5 anthropic/claude-opus-5.5; do entry "$id"; done > "$work/models"
+check_billing() { # <prefix> <what ran>
+  for f in orchestrator-antigravity orchestrator-careful reviewer; do [ "$(model $f)" = "[\"$1claude-sonnet-5.5\"]" ] || fail "$2: $f can use another provider"; done
+  [ "$(model reviewer-opus)" = "[\"$1claude-opus-5.5\"]" ] || fail "$2: reviewer-opus can use another provider"
+  grep -q "/model $1claude-sonnet-5.5\$" "$work/out" || fail "$2: next steps name another provider"
+}
+for pick in "2 2 4 anthropic/" "1 1 3"; do
+  read -r a b c prefix <<< "$pick"
+  printf '%s\n' "$a" "$b" "$c" | install --models --force "$p" > "$work/out"
+  check_billing "${prefix:-}" "choice"
+  install "$p" < /dev/null > "$work/out"
+  check_billing "${prefix:-}" "update"
+  install --force "$p" < /dev/null > "$work/out"
+  check_billing "${prefix:-}" "forced update"
+  printf '\n\n\n' | install --models "$p" > "$work/out"
+  check_billing "${prefix:-}" "Enter"
+done
+cp -R "$p" "$work/pinned"
+uninstall --all "$work/pinned" > /dev/null
+[ -z "$(ls -A "$work/pinned")" ] || fail "uninstall left files after a provider choice"
+printf 'r\nr\nr\n' | install --models --force "$p" > "$work/out"
+same_agents || fail "r did not restore the template"
+grep -q '/model claude-sonnet-5.5$' "$work/out" || fail "next steps name the wrong automatic model"
+ok "a chosen model keeps its provider until you change it"
 
 entry anthropic/claude-sonnet-5.5 > "$work/models"
 printf '\n\n\n' | install --models "$p" > "$work/out"
@@ -532,19 +608,27 @@ same_agents || fail "the recommended models changed the template"
 grep -q 'Enter = anthropic/claude-sonnet-5.5, recommended\]' "$work/out" || fail "did not recommend the own-key model"
 grep -q 'Enter = claude-opus-5.5, not available to you, recommended\]' "$work/out" || fail "did not warn about the missing model"
 grep -q '/model anthropic/claude-sonnet-5.5$' "$work/out" || fail "next steps name the wrong own-key model"
+install "$p" < /dev/null > "$work/out"
+grep -q '/model claude-sonnet-5.5 .*own API key: anthropic/claude-sonnet-5.5)' "$work/out" || fail "an update guessed who bills you"
 ok "own-key models and missing models are shown as such"
 
-# Faster than the real sleep. The fake Copilot hangs with /bin/sleep.
-mkdir "$work/fast"
-printf '#!/bin/sh\nexec /bin/sleep 0.01\n' > "$work/fast/sleep"
-chmod +x "$work/fast/sleep"
+# Waits 1 second for a Copilot that hangs, instead of 20.
+mkdir "$work/fast" "$work/no-perl"
+cat > "$work/fast/perl" <<FAKE
+#!$BASH
+args=()
+for arg; do args+=("\${arg/alarm 20/alarm 1}"); done
+exec "$(command -v perl)" "\${args[@]}"
+FAKE
+printf '#!/bin/sh\nexit 2\n' > "$work/no-perl/perl"
+chmod +x "$work/fast/perl" "$work/no-perl/perl"
 cp -R "$p" "$work/before-models"
-for state in signed-out hang "" not-installed; do # an empty list means that only Auto is offered
+for state in signed-out hang "" not-installed no-perl; do # an empty list means that only Auto is offered
   printf '%s' "$state" > "$work/models"
   path="$work/fast:$PATH"
-  if [ "$state" = not-installed ]; then path=/usr/bin:/bin; fi
+  case "$state" in not-installed) path=/usr/bin:/bin ;; no-perl) path="$work/no-perl:$PATH" ;; esac
   if PATH="$path" install --models "$p" < /dev/null > "$work/out" 2>&1; then fail "--models worked without models ($state)"; fi
-  case "$state" in "") want="only offers Auto" ;; not-installed) want="not installed" ;; *) want="copilot login" ;; esac
+  case "$state" in "") want="only offers Auto" ;; not-installed) want="not installed" ;; no-perl) want="needs Perl" ;; *) want="copilot login" ;; esac
   grep -q "$want.*Nothing was changed" "$work/out" || fail "wrong reason ($state): $(cat "$work/out")"
   diff -r "$work/before-models" "$p" || fail "changed files without models ($state)"
 done

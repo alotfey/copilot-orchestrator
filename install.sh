@@ -128,35 +128,43 @@ ask() {
 
 # Puts the models this account can use in $models, or the reason why not in $problem.
 # It opens a session the way an editor does and sends no prompt, so it uses no credits.
+# Ids with unusual characters are dropped, because they go into files and commands.
 fetch_models() {
-  local pid i
   models="" problem="Copilot CLI is not installed"
   command -v copilot > /dev/null || return 1
+  problem="Reading the model list needs Perl with its JSON::PP module"
+  perl -MJSON::PP -MIPC::Open2 -e 1 2> /dev/null || return 1
   echo "Asking Copilot which models you can use..."
   mkdir "$tmp/empty"
-  mkfifo "$tmp/in"
-  : > "$tmp/out"
-  exec 9<> "$tmp/in" # Copilot stops when this closes, even if we are interrupted
-  (cd "$tmp/empty" && exec copilot --acp --disable-builtin-mcps) < "$tmp/in" > "$tmp/out" 2> /dev/null 9>&- &
-  pid=$!
-  disown "$pid"
-  printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}' \
-    '{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"'"$tmp/empty"'","mcpServers":[]}}' >&9
-  for ((i = 0; i < 100; i++)); do # 20 seconds
-    if grep -q '"id":2[,}]' "$tmp/out" || ! kill -0 "$pid" 2> /dev/null; then break; fi
-    sleep 0.2
-  done
-  exec 9>&-
-  for ((i = 0; i < 10; i++)); do
-    kill -0 "$pid" 2> /dev/null || break
-    sleep 0.2
-  done
-  kill "$pid" 2> /dev/null || true
-
-  # One model per line. Ids with unusual characters are dropped, because they go into files and commands.
-  models="$(grep '"id":2[,}]' "$tmp/out" | grep -oE '"modelId":"[^"]*"[^{}]*(\{[^{}]*\})?' |
-    grep -vE '"copilotEnablement":"(disabled|unconfigured)"' | sed 's/^"modelId":"\([^"]*\)".*/\1/' |
-    grep -xE '[A-Za-z0-9._:/@+-]+')" || true
+  # shellcheck disable=SC2016 # Perl's variables, not the shell's
+  models="$(cd "$tmp/empty" && perl -MJSON::PP -MIPC::Open2 -MCwd -e '
+    my $json = JSON::PP->new;
+    my $status = 1;
+    my $pid = open2(my $out, my $in, "copilot", "--acp", "--disable-builtin-mcps");
+    $SIG{PIPE} = "IGNORE";
+    $SIG{ALRM} = sub { kill "TERM", $pid; exit $status };
+    alarm 20;
+    print $in $json->encode($_), "\n" for
+      { jsonrpc => "2.0", id => 1, method => "initialize", params => { protocolVersion => 1, clientCapabilities => {} } },
+      { jsonrpc => "2.0", id => 2, method => "session/new", params => { cwd => getcwd(), mcpServers => [] } };
+    $in->flush;
+    while (defined(my $line = <$out>)) {
+      my $reply = eval { decode_json($line) };
+      next unless ref $reply eq "HASH" && !exists $reply->{method} && ($reply->{id} // "") eq "2";
+      my $list = eval { $reply->{result}{models}{availableModels} };
+      for my $model (ref $list eq "ARRAY" ? @$list : ()) {
+        next unless ref $model eq "HASH" && ($model->{modelId} // "") =~ /\A[A-Za-z0-9._:\/\@+-]+\z/;
+        my $meta = ref $model->{_meta} eq "HASH" ? $model->{_meta} : {};
+        print "$model->{modelId}\n" if ($meta->{copilotEnablement} // "enabled") eq "enabled";
+        $status = 0;
+      }
+      last;
+    }
+    close $in; # Copilot stops by itself now, within 2 seconds or it is stopped
+    alarm 2;
+    waitpid $pid, 0;
+    exit $status;
+  ' 2> /dev/null)" || models=""
   case "$models" in
     "") problem="Copilot gave no model list. Sign in with 'copilot login', or update it with 'copilot update'"
       return 1 ;;
@@ -189,7 +197,7 @@ choose_model() {
       n=$((n + 1))
       if [ "$n" = "$answer" ]; then choice="$id"; return; fi
     done
-    echo "Type a number from 1 to $n, press Enter, or type r for the recommended model."
+    echo "Type a number from 1 to $n, press Enter, or type r for the automatic choice."
   done
 }
 
@@ -200,7 +208,8 @@ set_models() {
   if [ "$1" -eq 1 ]; then
     printf '\nModels you can use:\n'
     for id in $models; do n=$((n + 1)); echo "  $n. $id"; done
-    printf '\nType a number, or press Enter to keep the model shown. Type r for the recommended model.\n'
+    printf '\nType a number to use exactly that model, also after updates. Press Enter to keep the one shown.\n'
+    printf 'Type r to let updates and your account decide. Names with a / use your own API key or provider.\n'
     printf 'Only the recommended models were tested well. A small model as the worker can skip the review.\n\n'
   fi
   for role in worker reviewer reviewer-opus; do
@@ -214,12 +223,13 @@ set_models() {
     best="$(sed -n 's/^model: *//p' "$src/${files%% *}" | tr -d '[]"' | tr -s ', ' ' ')"
     choice="$(printf '%s\n' "$saved" | sed -n "s/^$role //p" | tail -n 1)"
     if [ "$1" -eq 1 ]; then choose_model "$label" "$choice" "$best"; fi
-    # Leave a recommended model as it is in the template, so updates can change it.
-    case " $best " in *" $choice "*) choice="" ;; esac
     if [ "$role" = worker ]; then
-      worker="${choice:-${best%% *}}"
-      if [ -z "$choice" ]; then for id in $best; do if usable "$id"; then worker="$id"; break; fi; done; fi
+      worker="$choice"
+      for id in $best; do [ -n "$worker" ] || ! usable "$id" || worker="$id"; done
+      # Without a choice or a list, we don't know who bills the user, so name both.
+      [ -n "$worker" ] || worker="${best%% *}   (with your own API key: ${best##* })"
     fi
+    # No choice leaves the template as it is, so updates can change the recommended model.
     [ -n "$choice" ] || continue
     choices="${choices}model $role $choice
 "
