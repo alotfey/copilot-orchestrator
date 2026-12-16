@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.2.5 - 2026-12-15
+
+- Changes made by the final build, lint or tests are now reviewed. File statistics can look the same after such a change, so the implementer compares snapshots
+- `orchestrator-antigravity` reads the whole diff when it is under about 150 lines. Before, it could skip small files
+- Diffs stop at about 150 lines, even inside one large hunk. Large generated or data files get a sample and a check
+- The template check covers the exact models, reasoning effort and required instructions, so a costly mistake can't slip in
+- README: the credit limit is per session, not per response, and the quick-start commands now set the model
+
 ## v1.2.4 - 2026-12-15
 
 - Uninstall and update work if the marker file gets Windows line endings. Before, uninstall said you had edited the files, and an update left lines behind in `.gitignore`

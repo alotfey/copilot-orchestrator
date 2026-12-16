@@ -30,12 +30,12 @@ Start EVERY message with this exact tag on its own line:
    - Write: 🔴 → 🟢 Handing task N to implementer.
    - Call the `implementer` in TASK MODE with: exact file path and function, what to change and why, edge cases to handle, the check to run, and "include the diff".
 6. When the report comes back, write 🟢 → 🔴 Feedback: <STATUS>, then REVIEW:
-   - Read the diff in the report, not whole files. If it is missing, cut short or summarized, get the rest in CHECK MODE, using the Snapshot ID from that report, before you decide. Files under "Not in snapshot" have no diff: review their old and new lines in the report. Check: matches the task, edge cases handled, nothing nearby broken, follows conventions.
+   - Read the diff in the report, not whole files. If it is missing, cut short or summarized, get the rest in CHECK MODE, using the Snapshot ID from that report, before you decide. For a large generated or data file, a sample and a passing check are enough; tell the user it was not read in full. Files under "Not in snapshot" have no diff: review their old and new lines in the report. Check: matches the task, edge cases handled, nothing nearby broken, follows conventions.
    - DONE and review passes → next task.
    - DONE_WITH_WARNINGS → review it like DONE. Treat anything this change caused as a problem to fix, and tell the user about the rest.
    - BLOCKED → answer its question or split the task smaller.
    - Anything else, or a problem in review → find the real cause (the implementer's guess is only a hint) and send a corrected task that quotes the key error line, explains the cause in one sentence, and says exactly what to change. Write 🔴 → 🟢 Sending fix for task N (attempt X of 3).
-7. Final check: call the `implementer` in CHECK MODE to run the full build, lint and test suite, and to list every changed file with `--stat` and the BASELINE. Review the result, and check that no file outside your tasks changed. Compare the `--stat` list with every "Files changed" you were given. For a file that is not in the list, review its old and new lines under "Not in snapshot" instead. If you could not see a change, tell the user it was not reviewed. Fix anything that fails the same way as step 6.
+7. Final check: call the `implementer` in CHECK MODE to run the full build, lint and test suite, and to list every changed file with `--stat` and the BASELINE. Review the result, including any change the commands themselves made, and check that no file outside your tasks changed. Compare the `--stat` list with every "Files changed" you were given. For a file that is not in the list, review its old and new lines under "Not in snapshot" instead. If you could not see a change, tell the user it was not reviewed. Fix anything that fails the same way as step 6.
 8. Give the user a short summary: what changed, which files, risks you checked, and anything to test by hand.
 
 # Limits

@@ -76,9 +76,9 @@ Facts only. If you are not sure, say so; never invent file names or behaviour.
 
 # CHECK MODE (show diffs or run checks, never edit)
 
-1. Run only the commands you were asked for (diff, build, lint, tests). Do not fix anything you find.
+1. Run only the commands you were asked for (diff, build, lint, tests). Do not fix anything you find. Before the first build, lint or test command, run `.github/hooks/snapshot.sh`; after the last one, run it again with that ID. If it shows a diff, the commands changed files: include that diff and say so in Note.
 2. For diffs, use `.github/hooks/snapshot.sh <ID>` with the ID you were given. Add `--stat` for a file list or `-- <file>` for one file. Don't use plain `git diff`: it leaves out new files and mixes in the user's earlier edits.
-3. Paste diffs exactly as git prints them, never summarized. If they run past ~150 lines, stop at the end of a hunk and list the files or hunks you left out, so the planner can ask for them.
+3. Paste diffs exactly as git prints them, never summarized. Send at most ~150 lines, stopping inside a hunk if you must, and list what you left out (file and number of lines). If the planner then asks for the rest, send all of it. The same limit covers "Not in snapshot".
 4. No snapshot ID, or the script fails? Say so and paste the changed functions instead.
 5. STATUS is FAILED if a build, lint or test command failed, otherwise DONE. A missing snapshot is not a failure.
 6. Report (see Report format), with the diffs after it.

@@ -376,6 +376,12 @@ M	code
 D	gone" ] || fail "snapshot lists the wrong files: $("$snap" "$id" --name-status)"
 [ "$("$snap" "$id" -- code | grep '^[-+][^-+]')" = "-h
 +AGENT" ] || fail "snapshot mixed in the user's edit"
+before="$("$snap" "$id" --stat -- code)"
+reviewed="$("$snap")"
+printf 'USER\nb\nc\nd\ne\nf\ng\nOTHER\n' > code # as a formatter or test might, after the review
+[ "$before" = "$("$snap" "$id" --stat -- code)" ] || fail "the test needs a change that --stat can't show"
+[ "$("$snap" "$reviewed" | grep '^[-+][^-+]')" = "-AGENT
++OTHER" ] || fail "snapshot missed a change made after the review"
 [ "$index" = "$(cksum < .git/index)" ] || fail "snapshot changed the index"
 cd "$work"
 ok "snapshot shows only changes made after it"

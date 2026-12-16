@@ -4,7 +4,7 @@ Two-model orchestration for GitHub Copilot CLI. Claude Opus 5.5 plans and review
 
 | Agent | Tag | What it does | Estimated savings vs Opus 5.5 alone |
 |---|---|---|---|
-| `orchestrator-antigravity` | 🟣 | Opus writes one plan, Sonnet executes all of it, Opus reviews the high-risk and new files at the end, and steps in when something breaks. Tiny edits skip the plan | ~30-40% |
+| `orchestrator-antigravity` | 🟣 | Opus writes one plan, Sonnet executes all of it, Opus reviews at the end (small changes in full, otherwise the new, high-risk and riskiest files), and steps in when something breaks. Tiny edits skip the plan | ~30-40% |
 | `orchestrator-careful` | 🔴 | Opus splits the work into small tasks and reviews every one | ~20-30% |
 | `implementer` | 🟢 | The shared Sonnet worker. The orchestrators call it; you don't pick it yourself | |
 
@@ -35,7 +35,7 @@ curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/main/i
 To pin a version, use its tag in both places:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/v1.2.4/install.sh | bash -s -- --ref v1.2.4 /path/to/project
+curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/v1.2.5/install.sh | bash -s -- --ref v1.2.5 /path/to/project
 ```
 
 Then fill in `.github/copilot-instructions.md` in your project with your real build, test and lint commands. This saves credits on every run, because the agents stop searching for them.
@@ -70,11 +70,11 @@ Pick a mode from the `/agent` list. **Never leave `/model` on Auto**: subagents 
 You can also start straight in a mode:
 
 ```bash
-copilot --agent orchestrator-antigravity
+copilot --agent orchestrator-antigravity --model claude-opus-5.5
 ```
 
 ```bash
-copilot --agent orchestrator-careful
+copilot --agent orchestrator-careful --model claude-opus-5.5
 ```
 
 Both modes also answer questions, explain code and write plans without changing files. Just ask.
@@ -91,7 +91,7 @@ Both modes also answer questions, explain code and write plans without changing 
 - `/usage` shows tokens and credits per model. Most tokens should be on Sonnet.
 - `/subagents` shows which model each agent will use.
 - `.github/agent-runs.log` has one line per hand-off: time, start or stop, and the agent's name. It stays out of git.
-- `/limits set max-ai-credits 200` is an optional cap on credits per response.
+- `/limits set max-ai-credits 200` is an optional cap for the whole session. One credit is $0.01, so this is about $2. The minimum is 30, and Copilot can go slightly over, because it finishes the response it is working on.
 
 The colored tags only show which agent is talking. `/usage` is the proof.
 
