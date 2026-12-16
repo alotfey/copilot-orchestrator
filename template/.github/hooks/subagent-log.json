@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "hooks": {
+    "subagentStart": [
+      { "type": "command", "bash": "./.github/hooks/log-subagent.sh start", "timeoutSec": 10 }
+    ],
+    "subagentStop": [
+      { "type": "command", "bash": "./.github/hooks/log-subagent.sh stop", "timeoutSec": 10 }
+    ]
+  }
+}

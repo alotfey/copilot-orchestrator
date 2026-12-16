@@ -1,0 +1,39 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+
+# Editors
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Logs and runtime files created when the agents run
+*.log
+agent-runs.log
+.github/agent-runs.log
+template/.github/agent-runs.log
+agent-plan.md
+.github/agent-plan.md
+template/.github/agent-plan.md
+
+# Test and temp folders created by install/uninstall tests
+tmp/
+.tmp/
+test-project/
+*.bak
+
+# Secrets: never commit
+.env
+.env.*
+*.pem
+*.key
+.copilot/
+
+# Archives
+*.zip
