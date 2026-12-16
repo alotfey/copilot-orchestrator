@@ -33,3 +33,26 @@ Six runs on the same day, $1.71 in total, to see whether the agents follow the n
 
 - **Followed:** every coding run had a snapshot from before the first edit, a new review file and checks with their real exit status. Every summary named the reviewers' own tests that were blocked (4 of 6 reviews), and the changes that nobody reviewed.
 - **Not followed:** in two Go runs, a fix in concurrent code should have had a short second review and didn't. In one run, the agent coded an optional note after the review. It said so each time. The wording was changed, but **no run has shown the second review yet**.
+- **Reviewed less than it sounds:** in two Go runs, the reviewer only listed the names of the new tests. One of them still said PASS, and the agent reported a passed review. In all three Go runs, the agent skipped its own test script with boundary values, and only one summary said so.
+- **A wrong claim:** the third Go run said that a `load` that calls `runtime.Goexit()` no longer leaves callers waiting. It still does. The fix was in concurrent code and nobody reviewed it.
+- **Missed by the 16 hidden tests:** in the first two Go runs, `panic(nil)` in `load` returns "key not found" instead of an error, which the task asked for. One reviewer saw it and called it a side note. The scores above are unchanged, because these two checks were added later.
+
+The instructions were changed again after this, to close these gaps. The next section tests them.
+
+## A small test of the second review
+
+Five runs on the same day, $2.28 in total, after the instructions were changed to close those gaps. The wording still changed a little between the runs. "Opus alone" is the average of earlier runs of the same task: one for Go, two each for the others.
+
+| Task | Mode | Cost | Opus alone | Seconds | Hidden tests | Second review |
+|---|---|---|---|---|---|---|
+| `go-batcher` | antigravity | $0.34 and $0.38 | $0.55 | 126 and 162 | 16 of 16 in each run | yes, in both |
+| `go-batcher` | careful | $0.82 | $0.55 | 213 | 16 of 16 | yes, passed |
+| Refunds in a Python shop | antigravity | $0.57 | $0.69 | 213 | 40 of 40 | yes, passed |
+| A bug in a project with uncommitted edits | antigravity | $0.17 | $0.30 | 63 | 8 of 8 | not needed |
+
+- **The second review works.** All four runs with fixes in risky code did it, and it covered only the fixes. In one Go run, the reviewer's own test showed that a fix for `runtime.Goexit()` didn't work, the same kind of mistake that got through before. The run without risky fixes skipped it.
+- **All reviewers read all changes**, and both modes passed the added `panic(nil)` check in all three Go runs. The case with `Close()` described above still isn't handled in any of them.
+- **The uncommitted edits stayed as they were**, also the staged ones.
+- **Still not perfect.** In the first Go run, the second reviewer called a hang after `runtime.Goexit()` a side note, and the agent left it in and told the user. In the second, the last fix came after the one allowed follow-up, so nobody reviewed it, and the summary said so.
+- **It costs more.** Over the three tasks, antigravity mode cost about 29% less than Opus alone, not 51% as in v1.3.0's test of other tasks. Careful mode cost more than Opus alone.
+- For the last three runs, the reviewers were allowed to use temp folders, and their own tests ran. Without that, all of them were blocked in Go.

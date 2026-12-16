@@ -453,13 +453,15 @@ list_before="$(git status --porcelain)"
 for bad in 1234567 "" "$id^"; do refute save "$bad"; done
 refute "$snap" --save
 [ -z "$(ls -A "$work/tmp")" ] || fail "a failed save left a file"
+save "$(save "$id" | sed -n 's/^STATE: //p')" > "$work/out"
+[ "$(find "$work/tmp" -type f | wc -l | tr -d ' ')" = 2 ] || fail "a save leaves more than the diff and its list, or doesn't use TMPDIR"
 save "$id" -W > "$work/out"
 diff "$(saved)" <("$snap" "$id" -W) || fail "saved the wrong diff"
 case "$(ls -ld "$(dirname "$(saved)")")" in drwx------*) ;; *) fail "other users can open the saved diff" ;; esac
 first="$(saved)"
 save "$id" -W > "$work/out"
 [ "$first" != "$(saved)" ] && [ -s "$first" ] || fail "reused an older file"
-state="$(sed -n 's/^REVIEWED STATE: //p' "$work/out")"
+state="$(sed -n 's/^STATE: //p' "$work/out")"
 echo later > later-fix
 save "$state" > "$work/out"
 [ "$(grep '^lines ' "$work/out" | sed 's/.*bytes: //')" = "a/later-fix b/later-fix" ] || fail "a follow-up shows more than the fix: $(cat "$work/out")"
@@ -474,6 +476,7 @@ grep -q '^EMPTY: ' "$work/out" || fail "an ignored file showed up"
 echo small > "z file"
 save "$state" > "$work/out"
 [ "$(wc -c < "$work/out")" -lt 1000 ] || fail "the list of files holds their content"
+[ "$(grep '^lines ' "$work/out")" = "$(cat "$(saved).files")" ] || fail "the list next to the diff is missing or different"
 big="$(sed -n 's/^lines \([0-9]*\)-\([0-9]*\), 3[0-9]* bytes: a.data.min.json .*/\1,\2/p' "$work/out")"
 last="$(sed -n 's/^lines \([0-9]*\)-\([0-9]*\), .*z file.*/\1,\2/p' "$work/out")"
 [ -n "$big" ] && [ "$(sed -n "${last}p" "$(saved)" | grep -c '^+small$')" = 1 ] || fail "wrong line numbers: $(cat "$work/out")"
@@ -488,6 +491,65 @@ rm data.min.json "z file"
 [ "$index" = "$(cksum < .git/index)" ] || fail "saving a diff changed the index"
 cd "$work"
 ok "snapshot shows only changes made after it, and saves them in a new private file"
+
+# Settings and places that used to hide changes or leak the saved diff into the project.
+p="$work/snap2"
+mkdir -p "$p/api" "$p/tmp"
+cd "$p"
+git init -q
+echo a > api/code.txt
+echo b > config.txt
+echo c > logo.txt
+git add .
+git -c user.name=t -c user.email=t -c commit.gpgsign=false commit -qm first
+index="$(cksum < .git/index)"
+git config diff.relative true
+names() { sed -n 's/^lines .*: a.\(.*\) b.*/\1/p' "$work/out" | tr '\n' ' '; }
+cd api
+id="$("$snap")"
+echo root >> ../config.txt
+save "$id" -W > "$work/out"
+[ "$(names)" = "config.txt " ] || fail "a change outside the current folder is missing: $(cat "$work/out")"
+state="$(sed -n 's/^STATE: //p' "$work/out")"
+echo code >> code.txt
+save "$id" > "$work/out"
+[ "$(names)" = "api/code.txt config.txt " ] || fail "a mixed change is incomplete: $(cat "$work/out")"
+save "$state" > "$work/out"
+[ "$(names)" = "api/code.txt " ] || fail "wrong follow-up from a subfolder: $(cat "$work/out")"
+# Comparing with a state saved after the fix hides the fix, so the agents must keep the reviewed one.
+save "$("$snap")" | grep -q '^EMPTY: ' || fail "a state compared with itself should be empty"
+save "$id" -- code.txt > "$work/out"
+[ "$(names)" = "api/code.txt " ] || fail "a path filter was ignored: $(cat "$work/out")"
+cd ..
+ln -s "$p/tmp" "$work/link-into-project"
+status="$(git status --porcelain)"
+for dir in "$p/tmp" "$work/link-into-project" "$p" "$work/not-there"; do
+  id="$(TMPDIR="$dir" "$snap")"
+  TMPDIR="$dir" "$snap" --save "$id" | grep -q '^EMPTY: ' || fail "saw its own files as a change (TMPDIR=$dir)"
+  echo edit >> config.txt
+  for _ in 1 2; do
+    TMPDIR="$dir" "$snap" --save "$id" > "$work/out"
+    [ "$(names)" = "config.txt " ] || fail "the saved diff got into the next one (TMPDIR=$dir): $(cat "$work/out")"
+    rm -r "$(dirname "$(saved)")"
+  done
+  [ -z "$(ls -A tmp)" ] && [ "$status" = "$(git status --porcelain)" ] || fail "left files in the project (TMPDIR=$dir)"
+done
+[ "$index" = "$(cksum < .git/index)" ] || fail "snapshot changed the index"
+
+# Bytes that are no valid text, long letters and files that git treats as binary.
+id="$("$snap")"
+printf '\351raw-text\n' > latin.py
+printf '\303\251\342\202\254\n' > utf8.py
+echo 'logo.txt -diff' > .gitattributes
+echo "a real edit" >> logo.txt
+for locale in en_US.UTF-8 C.UTF-8 C; do
+  LC_ALL=$locale save "$id" > "$work/out" 2> "$work/err" || fail "could not save with $locale"
+  if grep -q raw-text "$work/out" "$work/err"; then fail "printed the content of a file"; fi
+  [ "$(awk '/^lines /{ sum += $3 } END { print sum }' "$work/out")" = "$(wc -c < "$(saved)" | tr -d ' ')" ] || fail "wrong byte counts with $locale"
+done
+grep -q 'CONTENT NOT SHOWN: a/logo.txt' "$work/out" || fail "did not say that a change is hidden"
+cd "$work"
+ok "snapshot covers the whole project from any folder, stays out of it, and counts bytes"
 
 refute install "$work/missing"
 refute install --ref

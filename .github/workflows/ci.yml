@@ -15,6 +15,7 @@ jobs:
       - uses: actions/checkout@v7
       - run: shellcheck install.sh uninstall.sh tests/test.sh template/.github/hooks/*.sh
       - run: ruby tests/check-template.rb
+      - run: ruby tests/check-review.rb
 
   test:
     strategy:

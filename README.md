@@ -2,7 +2,7 @@
 
 Claude Sonnet 5.5 does the work in GitHub Copilot CLI, and a reviewer with fresh eyes checks the real changes before the work is finished. For risky work, Claude Opus 5.5 reviews too. If something could not be checked or reviewed, the agents are told to say so.
 
-| Agent | Tag | What it does | Measured cost vs Opus 5.5 alone |
+| Agent | Tag | What it does | Cost vs Opus 5.5 alone, measured with v1.3.0 |
 |---|---|---|---|
 | `orchestrator-antigravity` | 🟣 | Sonnet does the whole job. A second Sonnet reviews the real diff and tries to break it. The first one fixes what it finds | 51% less |
 | `orchestrator-careful` | 🔴 | The same, but Sonnet and Opus review at the same time, because they miss different things | 27% less |
@@ -18,7 +18,7 @@ The design was tuned on other tasks first. These three were kept back until the 
 | `orchestrator-antigravity` | $1.00 | 455 s | 8 |
 | `orchestrator-careful` | $1.48 | 680 s | 3 |
 
-The agents have changed since these runs, so your cost and time will differ. [The data, and what it doesn't show](benchmarks/README.md), such as reviews that couldn't run their own tests.
+**The agents now cost more than in this table**, because risky fixes get a second review. In a small test with three tasks, `orchestrator-antigravity` cost about 29% less than Opus alone, and `orchestrator-careful` cost about half more than Opus alone on its one task, which was all concurrent code. [The data, and what it doesn't show](benchmarks/README.md), such as reviews that couldn't run their own tests.
 
 **Mistakes.** 73 hidden tests checked these results. The only failures were times in formats that the task didn't clearly forbid: Opus alone accepted six of them, and antigravity mode one, in one of its three runs of that task. In nine earlier tasks, Opus alone made a real mistake in 3 of 18 runs, and Sonnet alone in 2 of 18. The reviewers exist to catch those: the review method was built on such mistakes, and careful mode uses two models because in testing each missed one that the other found.
 
@@ -52,7 +52,7 @@ curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/main/i
 To pin a version, use its tag in both places:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/v1.5.0/install.sh | bash -s -- --ref v1.5.0 /path/to/project
+curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/v1.6.0/install.sh | bash -s -- --ref v1.6.0 /path/to/project
 ```
 
 Then fill in `.github/copilot-instructions.md` in your project with your real build, test and lint commands. This saves credits on every run, because the agents stop searching for them.
@@ -228,7 +228,7 @@ If the log, plan or diff file exists, it stays, along with its `.gitignore` line
 - **`reviewer-opus` won't start:** it uses `model-policy: "required"`, so Copilot refuses to run it if Opus isn't available, instead of quietly reviewing with another model. Pick another model for it with `--models`.
 - **Changes to an agent file have no effect:** restart Copilot. It only loads agents at start.
 - **Copilot prints "unknown fields ignored":** update these agents first, then Copilot with `copilot update`. Don't skip this warning: if a model setting is ignored, the review can run on the wrong model.
-- **The summary says a probe was blocked:** Copilot or you denied a command, so the reviewer only read the code. Run the tests it names yourself, or allow the command next time.
+- **The summary says a probe was blocked:** Copilot or you denied a command, so the reviewer only read the code. In languages such as Go, the reviewer needs a temp folder for its own tests. Run the tests it names yourself, or allow the command next time.
 - **The reviewer keeps finding a lot:** raise `reasoning-effort` in the orchestrator's file from `medium` to `high`. It costs more.
 
 ### Your uncommitted work
@@ -247,7 +247,7 @@ An update replaces any edits you make to the agent files, after asking. To chang
 
 ## Development
 
-`tests/test.sh` tests both scripts in a temp folder, with a stand-in for Copilot. It needs Ruby. `ruby tests/check-template.rb` checks the agents and hooks, then breaks copies of them to prove the checks work. It reads the files only, so it can't show that a model follows them. CI runs the tests on macOS and Ubuntu, along with shellcheck.
+`tests/test.sh` tests both scripts in a temp folder, with a stand-in for Copilot. It needs Ruby. `ruby tests/check-template.rb` checks the agents and hooks, then breaks copies of them to prove the checks work. It reads the files only, so it can't show that a model follows them. `ruby tests/check-review.rb reply.txt` finds contradictions in a reviewer's reply that you saved. CI runs the tests on macOS and Ubuntu, along with shellcheck.
 
 ## References
 

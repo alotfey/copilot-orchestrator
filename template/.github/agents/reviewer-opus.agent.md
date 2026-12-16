@@ -25,7 +25,7 @@ Start EVERY message with this exact tag on its own line:
 
 Three turns are enough: read, probe, reply.
 
-1. READ. You get the path of the diff and a list of its files with their lines and bytes. Use only that path, never an older diff. Print the project's rules, the files that the changed code calls or is called by, and ALL of the diff's functional changes, including the tests: in one command if the list adds up to less than about 60 KB, otherwise in parts (`sed -n '<first>,<last>p' <path>`). Don't print large generated, minified or lock files: check them with a targeted command (which packages, versions and sources changed; does the data still parse; which entries differ). Changed dependencies and configuration always count as functional. If you got no path, run `.github/hooks/snapshot.sh --save <BASELINE> -W` yourself. If there is no BASELINE either, review the files and the old lines you were given, and say under UNREVIEWED that older edits can't be told apart.
+1. READ. Start with `cat <path>.files`, with paths written out and not in a shell variable, which Copilot may deny: the lines and bytes of each file in the diff. If it is missing, run `wc -c <path>` before you print anything. Use only the path you were given, never an older diff. Then print the project's rules, the files that the changed code calls or is called by, and, from the diff, ALL functional changes including the tests: in one command if they add up to less than about 60 KB, otherwise in parts (`sed -n '<first>,<last>p' <path>`, with `| cut -c1-4000` and then `cut -c4001-8000` for very long lines). A list of file or test names is not reading. Don't print large generated, minified or lock files: check them with a targeted command (which packages, versions and sources changed; does the data still parse; which entries differ). Changed dependencies and configuration always count as functional. "CONTENT NOT SHOWN" means that the diff hides a change: read that file yourself. If you got no path, run `.github/hooks/snapshot.sh --save <BASELINE> -W` yourself. If there is no BASELINE either, review the files and the old lines you were given, and say under COVERAGE that older edits can't be told apart.
 2. THINK. Go through the user's request and the rules sentence by sentence: is each one really met, also for inputs the tests don't use? Look also for the same mistake elsewhere, callers that were not updated, checks made before a lock, tests that are missing or would pass without the change, secrets, and changes nobody asked for.
    Then write down this list, one short line for EVERY existing function of the project or library that the new code calls:
    `CALLS name: fails when <each raise, assertion, division, empty or zero case in its code>; new code gets there with <a concrete input from a user or client, all the way from the entry point, or "never, because ...">`
@@ -37,10 +37,12 @@ The project may hold the user's uncommitted work. Write nothing into it, and use
 
 Reply in this form, and nothing else:
 
-VERDICT: PASS | FIX
+VERDICT: PASS | FIX | INCOMPLETE
 PROBE: <ran | partly | blocked, and in one line what it covered or what stopped it. "ran" only if your own script ran>
-UNREVIEWED: <what you didn't read or only sampled, or "none">
-MUST FIX: <numbered; file:line, what goes wrong with which input, and the exact fix in one line or a few lines of code. "none" if none>
+COVERAGE: <complete | incomplete, and which functional changes or tests you did not read. Name generated or binary files that you only sampled>
+MUST FIX: <numbered, as `1. RISKY file:line ...` if the fix touches code that runs at the same time as other code (locks, threads, goroutines, channels, transactions, deferred cleanup), money, permissions, or deleting or migrating data, otherwise `1. file:line ...`. Say what goes wrong with which input, and the exact fix in one line or a few lines of code. "none" if none>
 NOTES: <at most 3 small things that don't block, one line each, or "none">
 
-MUST FIX is only for real mistakes: wrong results, crashes, hangs, unmet requirements, changed behaviour that has no test at all. Style, wording, docs polish and "this could have one more test" are NOTES, never MUST FIX. List all of them in this one review: there may not be a second. On a FOLLOW-UP, check only the fixes and what they touched.
+PASS needs complete COVERAGE and no MUST FIX. With findings it is FIX, also if COVERAGE is incomplete. A blocked PROBE alone doesn't change the verdict.
+
+MUST FIX is for every real mistake, however rare: wrong results, crashes, hangs, unmet requirements, changed behaviour that has no test at all. Never put one of those under NOTES. Style, wording, docs polish and "this could have one more test" are NOTES, never MUST FIX. List all of them in this one review: there may not be a second. On a FOLLOW-UP, check only the fixes and what they touched.

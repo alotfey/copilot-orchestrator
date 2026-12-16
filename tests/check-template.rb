@@ -10,10 +10,11 @@ TEMPLATE = File.expand_path("../template/.github", __dir__)
 # The setup this project depends on. Change it here when you change a model on purpose.
 # Sonnet does the work. The reviewers must not edit, and careful mode needs both.
 # The "anthropic/" names are for people who use their own Claude API key.
-# "steps" are requirements for each numbered step, "rules" for the rest. They are patterns, so the
-# wording can change. This is a static check: it can't prove that a model follows the instructions.
+# "steps" are requirements for each numbered step, and "rules" for the text after the steps. They are
+# patterns, so the wording can change. This is a static check: it can't prove that a model follows them.
 SONNET = ["claude-sonnet-5.5", "anthropic/claude-sonnet-5.5"].freeze
 OPUS = ["claude-opus-5.5", "anthropic/claude-opus-5.5"].freeze
+RISKS = [/\blocks\b/, /\bgoroutines\b/, /\bdeferred cleanup\b/, /\bmoney\b/, /\bpermissions\b/, /\bdeleting or migrating data\b/].freeze
 LEAD = {
   "model" => SONNET, "effort" => "medium",
   "tools" => %w[read edit execute agent],
@@ -21,29 +22,39 @@ LEAD = {
     0 => [/\breview\b/, /change nothing/, /unclear.*\bask\b/], # read-only requests
     1 => [/before any edit/i, /only `\.github\/hooks\/snapshot\.sh`/, /BASELINE/, /original lines/],
     3 => [/\btests\b/],
-    4 => [/without a pipe/, /exit=\$\?/, /exit status/, /probe/, /at most 3/i, /--save <BASELINE>/, /EMPTY/, /never use an older diff/i,
-          /DIFF REVIEW/, /`reviewer`/, /never skip the review/i],
-    5 => [/MUST FIX/, /\btest\b/, /CHECK/, /--save <REVIEWED STATE>/, /FOLLOW-UP/, /at most/, /nobody reviewed/],
-    6 => [/summary/, /did not run/, /nobody reviewed/]
+    4 => [/\ACHECK/, /without a pipe/, /exit=\$\?/, /AND the output/, /probe/, /\bat most 3 such repair rounds per request\b/i],
+    5 => [/\AREVIEW/, /--save <BASELINE>/, /EMPTY/, /never use an older diff/i, /DIFF REVIEW/, /<path>\.files/, /your own probe ran/,
+          /`reviewer`/, /never skip the review/i, /REVIEWED STATE/],
+    6 => [/\AFIX every MUST FIX item/, /\btest\b/, /CHECK again \(step 4 only\)/, /NOTE that describes .* counts as MUST FIX/,
+          /`FOLLOW-UP: needed`/, /`FOLLOW-UP: not needed, because/, /`FOLLOW-UP: blocked, because/, /marked RISKY/,
+          /different from what the reviewer said/, /--save <REVIEWED STATE>/, *RISKS],
+    7 => [/\AFINISH/, /your probe and each reviewer's probe/, /did not run/, /nobody reviewed/, /not a passed review/]
   },
-  "rules" => [/never run `git stash`/i, /never weaken/i, /time limit/, /live services/]
+  "rules" => [/never run `git stash`/i, /never weaken/i, /time limit/, /live services/,
+              /^- Never say the work is done unless all checks pass, .*MUST FIX item is fixed.*FOLLOW-UP/]
 }.freeze
 REVIEWER = {
   "model" => SONNET, "effort" => "high",
   "tools" => %w[read search execute],
   "steps" => {
-    1 => [/only that path/, /\bALL\b/, /generated/, /dependencies/, /BASELINE/],
+    1 => [/<path>\.files/, /wc -c/, /only the path/, /\bALL functional changes including the tests\b/, /not reading/, /cut -c/,
+          /generated/, /dependencies/, /CONTENT NOT SHOWN/, /BASELINE/],
     2 => [/request/, /CALLS name: fails when/],
     3 => [/\bALWAYS\b/i, /stdin/, /live services/, /blocked/],
     4 => [/REPLY/]
   },
-  "rules" => [/write nothing into it/i, /`stash`/, /^VERDICT: PASS \| FIX$/, /^PROBE: /, /^UNREVIEWED: /, /^MUST FIX: /, /within 20 seconds/]
+  "rules" => [/write nothing into it/i, /`stash`/, /within 20 seconds/, /^VERDICT: PASS \| FIX \| INCOMPLETE$/, /^PROBE: /, /^COVERAGE: /,
+              /^MUST FIX: .*RISKY/, *RISKS, /^PASS needs complete COVERAGE and no MUST FIX/,
+              /^MUST FIX is for every real mistake, however rare: wrong results, crashes, hangs, unmet requirements/, /never put one of those under NOTES/i]
 }.freeze
 AGENTS = {
-  "orchestrator-antigravity" => LEAD,
+  "orchestrator-antigravity" => LEAD.merge("steps" => LEAD["steps"].merge(
+    5 => LEAD["steps"][5] + [/`reviewer` agent once/],
+    6 => LEAD["steps"][6] + [/COVERAGE was incomplete/, /\bOne FOLLOW-UP call at most\b/]
+  )),
   "orchestrator-careful" => LEAD.merge("steps" => LEAD["steps"].merge(
-    4 => LEAD["steps"][4] + [/BOTH reviewers at the same time/, /`reviewer-opus`/],
-    5 => LEAD["steps"][5] + [/BOTH reviewers/, /`reviewer-opus`/, /at most 3 times/]
+    5 => LEAD["steps"][5] + [/BOTH reviewers at the same time/, /`reviewer-opus`/],
+    6 => LEAD["steps"][6] + [/BOTH reviewers/, /read by neither reviewer/, /`reviewer-opus`/, /\bat most 3 times\b/]
   )),
   "reviewer" => REVIEWER,
   "reviewer-opus" => REVIEWER.merge("model" => OPUS, "effort" => "medium")
@@ -90,7 +101,8 @@ def check_agent(path, name)
   want["steps"].each do |number, patterns|
     patterns.each { |p| errors << "step #{number} doesn't mention #{p.inspect}" unless steps[number]&.match?(p) }
   end
-  want["rules"].each { |p| errors << "instructions don't mention #{p.inspect}" unless body.match?(p) }
+  rest = body.sub(/.*^\d+\. [^\n]*(?:\n +[^\n]*)*/m, "") # only what follows the last step
+  want["rules"].each { |p| errors << "the rules after the steps don't mention #{p.inspect}" unless rest.match?(p) }
   errors.map { |e| "#{name}: #{e}" }
 rescue Psych::Exception => e
   ["#{name}: #{e.message}"]
@@ -125,6 +137,7 @@ replace = lambda do |file, from, to|
 end
 worker = "agents/reviewer-opus.agent.md"
 careful = "agents/orchestrator-careful.agent.md"
+lead = "agents/orchestrator-antigravity.agent.md"
 {
   "agent deleted" => ->(dir) { FileUtils.rm("#{dir}/#{careful}") },
   "frontmatter removed" => replace.(worker, /\A---\n/, ""),
@@ -137,25 +150,44 @@ careful = "agents/orchestrator-careful.agent.md"
   "reviewer effort lowered" => replace.(worker, /^reasoning-effort: .*/, 'reasoning-effort: "low"'),
   "no instructions" => replace.(worker, /^---\n\n.*/m, "---\n"),
   "a mode is missing" => replace.(worker, /^# DIFF REVIEW.*/m, ""),
-  "no review" => replace.(careful, /^4\. .*\n/, ""),
+  "no checks" => replace.(careful, /^4\. .*\n/, ""),
+  "no review" => replace.(careful, /^5\. .*\n/, ""),
   "the review is optional" => replace.(careful, /^   Then call BOTH.*\n/, ""),
   "only one review in careful mode" => replace.(careful, /BOTH reviewers at the same time/, "the reviewer"),
-  "no repair" => replace.(careful, /^5\. .*/, "5. FIX: Do nothing."),
+  "no repair" => replace.(careful, /^6\. .*/, "6. FIX: Do nothing."),
   "no limit on reviews" => replace.(careful, /, at most 3 times/, ""),
+  "30 reviews" => replace.(careful, /at most 3 times/, "at most 30 times"),
+  "99 follow-ups" => replace.(lead, /One FOLLOW-UP call at most/, "99 FOLLOW-UP calls at most"),
   "no limit on repairs" => replace.(careful, /At most 3 such/, "Any number of"),
+  "30 repairs" => replace.(careful, /At most 3 such/, "At most 30 such"),
   "no read-only step" => replace.(careful, /^0\. .*\n/, ""),
   "reviews may change files" => replace.(careful, /^0\. Question, explanation, review,(.*)"Review this[^"]*" is read-only too\./, '0. Question, explanation,\1'),
   "late baseline" => replace.(careful, /Before any edit, make/, "Make"),
   "old diff file" => replace.(careful, /Never use an older diff\./, ""),
   "hidden exit status" => replace.(careful, / and without a pipe \([^)]*\)/, ""),
-  "two versions of a step" => replace.(careful, /^6\. /, "5. Skip this.\n6. "),
+  "two versions of a step" => replace.(careful, /^7\. /, "6. Skip this.\n7. "),
+  "follow-up only for long fixes" => replace.(lead, /It is needed, .*/, "It is needed if the fix is longer than 1,000 lines."),
+  "follow-up doesn't cover concurrent code" => replace.(lead, /code that runs at the same time as other code \([^)]*\), /, ""),
+  "no follow-up decision" => replace.(lead, /decide, in one line before you go on: .*?\. It/, "go on. It"),
+  "follow-up compares with the wrong state" => replace.(lead, /--save <REVIEWED STATE>/, "--save <BASELINE>"),
+  "fixing runs the first review again" => replace.(lead, /CHECK again \(step 4 only\)/, "do steps 4 and 5 again"),
+  "lead ignores a defect in the notes" => replace.(lead, /A NOTE that describes[^.]*\. /, ""),
+  "lead hides its own missing probe" => replace.(lead, /whether your probe and each reviewer's probe ran, /, ""),
+  "an open review counts as passed" => replace.(lead, / A review with incomplete COVERAGE.*/, ""),
+  "reviewer doesn't get the list of files" => replace.(lead, / \(its list is in `<path>\.files`\)/, ""),
+  "exit 0 is enough" => replace.(lead, /AND the output the project asks for/, ""),
+  "done without conditions" => replace.(lead, /^- Never say the work is done.*\n/, ""),
+  "reviewer doesn't rank mistakes" => replace.(worker, /^MUST FIX is for every real mistake.*\n/, ""),
+  "reviewer passes what it didn't read" => replace.(worker, /^PASS needs complete COVERAGE[^.]*\./, ""),
+  "reviewer doesn't have to read the tests" => replace.(worker, / including the tests/, ""),
+  "reviewer doesn't flag risky fixes" => replace.(worker, /, as `1\. RISKY .*? otherwise `1\. file:line \.\.\.`/, ""),
   "lead hidden from the user" => replace.(careful, /^infer: false/, "infer: false\nuser-invocable: false"),
   "lead callable by other agents" => replace.(careful, /^infer: false/, "infer: true"),
   "reviewer not callable" => replace.(worker, /^user-invocable: false/, "user-invocable: false\ninfer: false"),
   "reviewer offered to the user" => replace.(worker, /^user-invocable: false\n/, ""),
   "reviewer may touch live data" => replace.(worker, /never call live services[^.]*\./, ""),
   "reviewer hides a blocked probe" => replace.(worker, /^PROBE: .*\n/, ""),
-  "reviewer hides what it skipped" => replace.(worker, /^UNREVIEWED: .*\n/, ""),
+  "reviewer hides what it skipped" => replace.(worker, /^COVERAGE: .*\n/, ""),
   "reviewer may write" => replace.(worker, /Write nothing into it, and u/, "U"),
   "blank model" => replace.(worker, /^model: .*/, 'model: [""]'),
   "empty model list" => replace.(worker, /^model: .*/, "model: []"),

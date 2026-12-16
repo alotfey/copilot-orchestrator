@@ -1,5 +1,29 @@
 # Changelog
 
+## v1.6.0 - 2026-12-16
+
+Fixes from a second outside review, tried in five live runs. **The agents cost more than before**, because risky fixes now get a second review: `orchestrator-antigravity` was about 29% cheaper than Opus alone in this small test, and `orchestrator-careful` was more expensive than Opus alone on concurrent code. `benchmarks/` has the details.
+
+Review diff
+
+- It covers the whole project when Copilot runs in a subfolder and git's `diff.relative` is on. Before, changes outside that folder were missing
+- It is never saved inside the project, also if `TMPDIR` points there
+- Files in other encodings no longer stop the save on macOS
+- The list of files, with their lines and bytes, is saved next to the diff, so reviewers always have it. It marks files whose change git doesn't show
+
+Agents
+
+- A reviewer can only say PASS if it read all functional changes and their tests. Otherwise the review is INCOMPLETE. That its own test script was blocked is reported separately
+- A crash, hang or wrong result is always a must-fix, however rare, also if a reviewer calls it a note
+- Checking and reviewing are separate steps. After the fixes, the agent must write down whether a follow-up review is needed, not needed or blocked, and it compares with the state that was really reviewed
+- Reviewers mark risky fixes, such as those in concurrent code, and those always need a follow-up
+- A check passes only with the output the project asks for, such as nothing from `gofmt -l`
+
+Tests
+
+- The template check tests the limits as whole numbers, so "at most 30" no longer passes for "at most 3"
+- `tests/check-review.rb` finds contradictions in a reviewer's reply, such as a PASS for code it didn't read
+
 ## v1.5.0 - 2026-12-16
 
 Fixes from an outside review. The new instructions were only tried in six small runs, so the costs in the README are still from v1.3.0's tests.
