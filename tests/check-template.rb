@@ -8,25 +8,31 @@ require "yaml"
 TEMPLATE = File.expand_path("../template/.github", __dir__)
 
 # The setup this project depends on. Change it here when you change a model on purpose.
-# Planners must not run commands, and only antigravity edits (its plan file).
+# Sonnet does the work. The reviewers must not edit, and careful mode needs both.
+# The "anthropic/" names are for people who use their own Claude API key.
 # "parts" are instructions the workflow can't do without.
+SONNET = ["claude-sonnet-5.5", "anthropic/claude-sonnet-5.5"].freeze
+OPUS = ["claude-opus-5.5", "anthropic/claude-opus-5.5"].freeze
+LEAD = {
+  "model" => SONNET, "effort" => "medium",
+  "tools" => %w[read edit execute agent],
+  "parts" => ["BASELINE", "snapshot.sh", "agent-review.diff", "DIFF REVIEW", "MUST FIX", "git stash", "# Rules"]
+}.freeze
+REVIEWER = {
+  "model" => SONNET, "effort" => "high",
+  "tools" => %w[read search execute],
+  "parts" => ["# DIFF REVIEW", "agent-review.diff", "CALLS name", "PROBE", "VERDICT:", "MUST FIX:", "`stash`"]
+}.freeze
 AGENTS = {
-  "orchestrator-antigravity" => {
-    "model" => "claude-opus-5.5", "effort" => "high",
-    "tools" => %w[read search edit agent todo],
-    "parts" => ["SCOUT MODE", "PLAN MODE", "CHECK MODE", "BASELINE", "## 5. Review", "## 6. Repair", "# Limits"]
-  },
-  "orchestrator-careful" => {
-    "model" => "claude-opus-5.5", "effort" => "high",
-    "tools" => %w[read search agent todo],
-    "parts" => ["SCOUT MODE", "TASK MODE", "CHECK MODE", "BASELINE", "REVIEW", "Final check", "# Limits"]
-  },
-  "implementer" => {
-    "models" => ["claude-sonnet-5.5", "gemini-4-hydrogen"], "effort" => "medium",
-    "tools" => %w[read search edit execute todo],
-    "parts" => ["# SCOUT MODE", "# TASK MODE", "# PLAN MODE", "# CHECK MODE", "# Report format", "# Rules"]
-  }
-}
+  "orchestrator-antigravity" => LEAD,
+  "orchestrator-careful" => LEAD.merge("parts" => LEAD["parts"] + ["BOTH reviewers", "`reviewer-opus`"]),
+  "reviewer" => REVIEWER,
+  "reviewer-opus" => REVIEWER.merge("model" => OPUS, "effort" => "medium")
+}.freeze
+
+# Copilot ignores any field it does not know, with only a warning. A misspelled model setting
+# makes a worker run on the session's expensive model. These names are from Copilot CLI 1.0.126.
+FIELDS = %w[name description model model-policy reasoning-effort infer user-invocable include-custom-instructions tools].freeze
 
 def text?(value)
   value.is_a?(String) && !value.strip.empty?
@@ -41,14 +47,15 @@ def check_agent(path, name)
   want = AGENTS[name]
   tools = data["tools"]
   errors = []
+  ignored = data.keys - FIELDS
+  errors << "Copilot ignores these fields: #{ignored.join(", ")}" if ignored.any?
   errors << "name must match the file name" unless data["name"] == name
   errors << "description missing" unless text?(data["description"])
   errors << "model must be #{want["model"].inspect}" unless data["model"] == want["model"]
-  errors << "models must be #{want["models"].inspect}" unless data["models"] == want["models"]
-  errors << "reasoningEffort must be #{want["effort"]}" unless data["reasoningEffort"] == want["effort"]
-  errors << "modelPolicy must be required" unless data["modelPolicy"] == "required"
+  errors << "reasoning-effort must be #{want["effort"]}" unless data["reasoning-effort"] == want["effort"]
+  errors << "model-policy must be required" unless data["model-policy"] == "required"
   errors << "wrong tools" unless tools.is_a?(Array) && tools.all?(String) && tools.sort == want["tools"].sort
-  if name == "implementer"
+  if name.start_with?("reviewer")
     errors << "include-custom-instructions must be true" unless data["include-custom-instructions"] == true
     errors << "user-invocable must be false" unless data["user-invocable"] == false
   else
@@ -87,37 +94,39 @@ replace = lambda do |file, from, to|
     File.write("#{dir}/#{file}", text.sub(from, to))
   end
 end
-worker = "agents/implementer.agent.md"
+worker = "agents/reviewer-opus.agent.md"
 careful = "agents/orchestrator-careful.agent.md"
 {
   "agent deleted" => ->(dir) { FileUtils.rm("#{dir}/#{careful}") },
   "frontmatter removed" => replace.(worker, /\A---\n/, ""),
   "invalid YAML" => replace.(worker, /^name: /, "name: ["),
   "wrong name" => replace.(worker, /^name: .*/, "name: worker"),
-  "worker is the expensive model" => replace.(worker, /"claude-sonnet-5.5"/, '"claude-opus-5.5"'),
-  "fallback first" => replace.(worker, /"claude-sonnet-5.5", "gemini-4-hydrogen"/, '"gemini-4-hydrogen", "claude-sonnet-5.5"'),
-  "no fallback" => replace.(worker, /, "gemini-4-hydrogen"/, ""),
-  "worker effort raised" => replace.(worker, /^reasoningEffort: .*/, 'reasoningEffort: "high"'),
-  "planner effort lowered" => replace.(careful, /^reasoningEffort: .*/, 'reasoningEffort: "low"'),
+  "lead is the expensive model" => replace.(careful, /"claude-sonnet-5.5"/, '"claude-opus-5.5"'),
+  "reviewer is a cheap model" => replace.(worker, /"claude-opus-5.5"/, '"claude-sonnet-5.5"'),
+  "no own-key model" => replace.(worker, /, "anthropic\/claude-opus-5.5"/, ""),
+  "lead effort raised" => replace.(careful, /^reasoning-effort: .*/, 'reasoning-effort: "high"'),
+  "reviewer effort lowered" => replace.(worker, /^reasoning-effort: .*/, 'reasoning-effort: "low"'),
   "no instructions" => replace.(worker, /^---\n\n.*/m, "---\n"),
-  "a mode is missing" => replace.(worker, /^# CHECK MODE.*?^---$/m, ""),
-  "no final check" => replace.(careful, /^7\. .*\n/, ""),
-  "blank model" => replace.(worker, /^models: .*/, 'models: [""]'),
-  "empty model list" => replace.(worker, /^models: .*/, "models: []"),
-  "null models" => replace.(worker, /^models: .*/, "models:"),
-  "boolean model" => replace.(worker, /^models: .*/, "models: [true]"),
-  "number model" => replace.(worker, /^models: .*/, "models: [42]"),
-  "nested model list" => replace.(worker, /^models: .*/, 'models: [["a"]]'),
-  "models is not a list" => replace.(worker, /^models: .*/, "models: a"),
+  "a mode is missing" => replace.(worker, /^# DIFF REVIEW.*/m, ""),
+  "no review" => replace.(careful, /^4\. .*\n/, ""),
+  "blank model" => replace.(worker, /^model: .*/, 'model: [""]'),
+  "empty model list" => replace.(worker, /^model: .*/, "model: []"),
+  "null models" => replace.(worker, /^model: .*/, "model:"),
+  "boolean model" => replace.(worker, /^model: .*/, "model: [true]"),
+  "number model" => replace.(worker, /^model: .*/, "model: [42]"),
+  "nested model list" => replace.(worker, /^model: .*/, 'model: [["a"]]'),
+  "one model instead of a list" => replace.(worker, /^model: .*/, "model: a"),
   "number tool" => replace.(worker, /^tools: \["read"/, "tools: [1"),
   "no model" => replace.(careful, /^model: .*\n/, ""),
-  "no modelPolicy" => replace.(careful, /^modelPolicy: .*\n/, ""),
+  "no model-policy" => replace.(careful, /^model-policy: .*\n/, ""),
+  "field names Copilot ignores" => replace.(worker, /^model: /, "models: "),
+  "extra field Copilot ignores" => replace.(careful, /^model-policy: /, "modelPolicy: \"required\"\nmodel-policy: "),
   "duplicate tool hides a missing one" => replace.(worker, /"execute"/, '"read"'),
-  "worker cannot run commands" => replace.(worker, /"execute", /, ""),
-  "planner cannot delegate" => replace.(careful, /"agent", /, ""),
+  "reviewer cannot run commands" => replace.(worker, /, "execute"/, ""),
+  "lead cannot delegate" => replace.(careful, /, "agent"/, ""),
   "all tools" => replace.(careful, /^tools: .*/, 'tools: ["*"]'),
   "no tools" => replace.(careful, /^tools: .*/, "tools: []"),
-  "planner can edit" => replace.(careful, /^tools: \[/, 'tools: ["edit", '),
+  "reviewer can edit" => replace.(worker, /^tools: \[/, 'tools: ["edit", '),
   "no custom instructions" => replace.(worker, /^include-custom-instructions: .*\n/, ""),
   "hook script deleted" => ->(dir) { FileUtils.rm("#{dir}/hooks/log-subagent.sh") },
   "hook script not executable" => ->(dir) { File.chmod(0o644, "#{dir}/hooks/snapshot.sh") },

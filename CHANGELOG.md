@@ -1,5 +1,29 @@
 # Changelog
 
+## v1.3.0 - 2026-12-16
+
+**Update from any earlier version.** Copilot CLI 1.0.126 ignores the field names those versions used for models, so the implementer ran on the session's model, which the README told you to set to Opus.
+
+The agents were run on real tasks for the first time, in more than 150 runs, and the old design cost about as much as Opus alone, or more. This version replaces it. The README has the measurements.
+
+Agents
+
+- Sonnet now does the whole job in one go, and reviewers with fresh eyes check the result. Before, Opus planned and handed the work to a Sonnet `implementer`, which is gone
+- `orchestrator-antigravity` gets one review by the new `reviewer` agent, on Sonnet. It doesn't need Opus
+- `orchestrator-careful` gets two reviews at the same time, by `reviewer` and by `reviewer-opus` on Opus. In testing, each missed a mistake that the other found
+- A reviewer reads the real diff from `.github/agent-review.diff`, with whole functions around each change. Before, a worker pasted it into its report, where lines could get lost
+- A reviewer must write down how every function that the new code calls can fail, and run a script that tries it. Without that list, reviews kept missing the same kind of crash
+- Checks get a time limit, so a deadlock shows up as an error instead of a long wait
+- Model settings use the names Copilot reads: `model` as a list, `model-policy` and `reasoning-effort`. The template check rejects fields that Copilot ignores
+- The agents must not weaken, skip or delete a test to make it pass, or run `git stash`, `reset` and similar commands on your work
+- The agents also accept Claude models from your own API key. The README explains the setup
+- Start with `--model claude-sonnet-5.5`, not Opus. The agents switch to Sonnet if you pick another model
+
+Scripts
+
+- An update deletes the old `implementer.agent.md` after asking, if this project installed it
+- `uninstall.sh` removes installs from older versions too, and keeps a `reviewer.agent.md` or `implementer.agent.md` that you wrote yourself
+
 ## v1.2.5 - 2026-12-15
 
 - Changes made by the final build, lint or tests are now reviewed. File statistics can look the same after such a change, so the implementer compares snapshots

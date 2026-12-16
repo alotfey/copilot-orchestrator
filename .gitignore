@@ -21,6 +21,7 @@ template/.github/agent-runs.log
 agent-plan.md
 .github/agent-plan.md
 template/.github/agent-plan.md
+agent-review.diff
 
 # Test and temp folders created by install/uninstall tests
 tmp/

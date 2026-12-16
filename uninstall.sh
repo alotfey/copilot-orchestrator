@@ -5,14 +5,17 @@ export LC_ALL=C # treat files as bytes, whatever their encoding
 
 FILES=".github/agents/orchestrator-antigravity.agent.md
 .github/agents/orchestrator-careful.agent.md
-.github/agents/implementer.agent.md
+.github/agents/reviewer.agent.md
+.github/agents/reviewer-opus.agent.md
 .github/hooks/subagent-log.json
 .github/hooks/log-subagent.sh
 .github/hooks/snapshot.sh"
+OLD_WORKER=".github/agents/implementer.agent.md" # until v1.2.5
 INSTRUCTIONS=".github/copilot-instructions.md"
 MARKER=".github/.copilot-orchestrator"
 IGNORES=".github/agent-runs.log
-.github/agent-plan.md"
+.github/agent-plan.md
+.github/agent-review.diff"
 
 usage() {
   cat <<USAGE
@@ -137,7 +140,7 @@ main() {
   for f in . .github .github/agents .github/hooks "$MARKER" .gitignore; do
     [ ! -e "$f" ] || { [ -r "$f" ] && [ -w "$f" ] && { [ ! -d "$f" ] || [ -x "$f" ]; }; } || die "no permission to change $target/$f. Nothing was removed."
   done
-  for f in $FILES $INSTRUCTIONS .gitignore; do
+  for f in $FILES $OLD_WORKER $INSTRUCTIONS .gitignore; do
     [ ! -d "$f" ] || die "$f is a folder. Nothing was removed."
   done
 
@@ -145,10 +148,14 @@ main() {
   check_gitignore
 
   # Markers from before v1.2.0 have no fingerprints.
-  grep -q '^\.github/agents/implementer\.agent\.md ' "$MARKER" || legacy=1
-  for f in $FILES; do
+  grep -q '^\.github/agents/orchestrator-careful\.agent\.md ' "$MARKER" || legacy=1
+  for f in $FILES $OLD_WORKER; do
     [ -e "$f" ] || continue
-    case "$legacy$f" in 1*/snapshot.sh) continue ;; esac # not ours: older versions didn't have it
+    # Not every version had these. If the marker doesn't name one, it isn't ours.
+    case "$legacy$f" in
+      1*/implementer.agent.md) ;; # markers that old name no files, but every version had it
+      *) case "$f" in */snapshot.sh|*/reviewer.agent.md|*/reviewer-opus.agent.md|*/implementer.agent.md) marker | grep -F "$f " > /dev/null || continue ;; esac ;;
+    esac
     if [ "$force" -eq 1 ] || marker | grep -xF "$(fingerprint "$target" "$f")" > /dev/null; then
       remove="$remove $f"
     else

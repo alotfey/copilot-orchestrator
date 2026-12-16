@@ -6,15 +6,19 @@ export LC_ALL=C # treat files as bytes, whatever their encoding
 REPO="alotfey/copilot-orchestrator"
 FILES=".github/agents/orchestrator-antigravity.agent.md
 .github/agents/orchestrator-careful.agent.md
-.github/agents/implementer.agent.md
+.github/agents/reviewer.agent.md
+.github/agents/reviewer-opus.agent.md
 .github/hooks/subagent-log.json
 .github/hooks/log-subagent.sh
 .github/hooks/snapshot.sh"
+REVIEWER=".github/agents/reviewer.agent.md"
 INSTRUCTIONS=".github/copilot-instructions.md"
 OLD_AGENT=".github/agents/orchestrator.agent.md"
+OLD_WORKER=".github/agents/implementer.agent.md" # until v1.2.5
 MARKER=".github/.copilot-orchestrator"
 IGNORES=".github/agent-runs.log
-.github/agent-plan.md"
+.github/agent-plan.md
+.github/agent-review.diff"
 
 usage() {
   cat <<USAGE
@@ -108,7 +112,7 @@ trap cleanup EXIT
 
 # Everything runs from main so a partly downloaded script does nothing.
 main() {
-  local force=0 ref="" remote=0 script="${BASH_SOURCE[0]:-}" link root src f files line answer changes=""
+  local force=0 ref="" remote=0 script="${BASH_SOURCE[0]:-}" link root src f files line answer old changes=""
 
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -145,7 +149,10 @@ main() {
   done
   [ ! -e "$target/$MARKER" ] || check_marker
   check_gitignore
-  [ ! -d "$target/$OLD_AGENT" ] || die "$OLD_AGENT is a folder. Move it first."
+  # Without our marker, an implementer is the user's own.
+  old="$OLD_AGENT"
+  if [ -e "$target/$MARKER" ] && ! marker | grep -F "$REVIEWER " > /dev/null; then old="$old $OLD_WORKER"; fi
+  for f in $old; do [ ! -d "$target/$f" ] || die "$f is a folder. Move it first."; done
 
   while [ -L "$script" ]; do
     link="$(readlink "$script")"
@@ -178,10 +185,12 @@ main() {
 "
     fi
   done
-  if exists "$target/$OLD_AGENT"; then
-    changes="$changes  delete  $OLD_AGENT (old version)
+  for f in $old; do
+    if exists "$target/$f"; then
+      changes="$changes  delete  $f (old version)
 "
-  fi
+    fi
+  done
 
   if [ -n "$changes" ] && [ "$force" -eq 0 ]; then
     printf 'These existing files in %s will change:\n%sContinue? [y/N] ' "$target" "$changes"
@@ -235,7 +244,7 @@ main() {
     fi
     put_in_place "$f"
   done
-  set_aside "$OLD_AGENT"
+  for f in $old; do set_aside "$f"; done
   finished=1
 
   cat <<NEXT
@@ -245,10 +254,10 @@ Installed in $target
 Next steps:
   1. Fill in $INSTRUCTIONS with your real build, test and lint commands.
   2. Start (or restart) Copilot from the project folder:  copilot
-  3. Pick the planner model, never Auto:                  /model claude-opus-5.5
+  3. Pick the working model, never Auto:                  /model claude-sonnet-5.5
   4. Pick a mode:                                         /agent
        orchestrator-antigravity   everyday work, lowest cost
-       orchestrator-careful       risky work, every change reviewed
+       orchestrator-careful       risky work: Sonnet and Opus both review
 NEXT
 }
 

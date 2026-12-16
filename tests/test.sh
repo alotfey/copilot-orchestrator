@@ -24,7 +24,8 @@ install "$p" < /dev/null > "$work/out"
 diff -r -x .copilot-orchestrator "$repo/template/.github" "$gh"
 [ -x "$gh/hooks/log-subagent.sh" ] || fail "hook is not executable"
 [ "$(cat "$p/.gitignore")" = ".github/agent-runs.log
-.github/agent-plan.md" ] || fail "wrong .gitignore"
+.github/agent-plan.md
+.github/agent-review.diff" ] || fail "wrong .gitignore"
 grep -q "Next steps" "$work/out" || fail "no next steps"
 ok "fresh install"
 
@@ -50,16 +51,16 @@ install "$p" < /dev/null > /dev/null
 cmp "$work/ignore" "$p/.gitignore"
 ok "re-run with no changes does not ask or duplicate .gitignore lines"
 
-echo old > "$gh/agents/implementer.agent.md"
+echo old > "$gh/agents/reviewer.agent.md"
 echo old > "$gh/agents/orchestrator.agent.md"
 if echo n | install "$p" > /dev/null 2>&1; then fail "answering no should stop"; fi
 refute install "$p" < /dev/null
-grep -qx old "$gh/agents/implementer.agent.md" || fail "replaced without consent"
+grep -qx old "$gh/agents/reviewer.agent.md" || fail "replaced without consent"
 [ -e "$gh/agents/orchestrator.agent.md" ] || fail "deleted without consent"
 ok "answering no changes nothing"
 
 echo Yes | install "$p" > /dev/null
-cmp "$repo/template/.github/agents/implementer.agent.md" "$gh/agents/implementer.agent.md"
+cmp "$repo/template/.github/agents/reviewer.agent.md" "$gh/agents/reviewer.agent.md"
 [ ! -e "$gh/agents/orchestrator.agent.md" ] || fail "old agent still there"
 echo old > "$gh/hooks/subagent-log.json"
 install --force "$p" < /dev/null > /dev/null
@@ -81,7 +82,8 @@ printf 'node_modules\n.github/agent-plan.md' > "$p/.gitignore" # no final newlin
 (cd "$p" && install > /dev/null)
 [ "$(cat "$p/.gitignore")" = "node_modules
 .github/agent-plan.md
-.github/agent-runs.log" ] || fail "bad .gitignore merge"
+.github/agent-runs.log
+.github/agent-review.diff" ] || fail "bad .gitignore merge"
 echo log > "$p/.github/agent-runs.log"
 cp -R "$p" "$work/with-log"
 uninstall "$work/with-log" > /dev/null
@@ -118,11 +120,11 @@ p="$work/edited"
 mkdir "$p"
 install "$p" > /dev/null
 install --force "$p" > /dev/null # an update must not forget which .gitignore lines are ours
-echo "my tuning" >> "$p/.github/agents/implementer.agent.md"
+echo "my tuning" >> "$p/.github/agents/reviewer.agent.md"
 cp -R "$p" "$work/before"
 refute uninstall --all "$p"
 diff -r "$work/before" "$p" || fail "uninstall removed files although one was edited"
-{ uninstall "$p" 2>&1 || true; } | grep -x '  .github/agents/implementer.agent.md' > /dev/null || fail "uninstall did not list the edited file"
+{ uninstall "$p" 2>&1 || true; } | grep -x '  .github/agents/reviewer.agent.md' > /dev/null || fail "uninstall did not list the edited file"
 uninstall --force --all "$p" > /dev/null
 [ -z "$(ls -A "$p")" ] || fail "--force left files"
 ok "uninstall removes nothing if a file was edited, unless --force"
@@ -142,10 +144,13 @@ for p in "$work/crlf-marker" "$work/crlf-marker-update"; do
 done
 ok "a marker with Windows line endings still works"
 
-# Before v1.2.0 the marker had only .gitignore lines, and there was no snapshot.sh.
+# Before v1.2.0 the marker had only .gitignore lines. Until v1.2.5 there was an implementer and no reviewers.
 p="$work/legacy"
 mkdir "$p"
 install "$p" > /dev/null
+rm "${p:?}/.github/agents/reviewer.agent.md" "${p:?}/.github/agents/reviewer-opus.agent.md"
+echo "v1.2.5 worker" > "$p/.github/agents/implementer.agent.md"
+cp -R "$p" "$work/v125"
 grep '^[^ ]*$' "$p/.github/.copilot-orchestrator" > "$work/marker"
 cat "$work/marker" > "$p/.github/.copilot-orchestrator"
 echo mine > "$p/.github/hooks/snapshot.sh"
@@ -158,12 +163,41 @@ uninstall --force --all "$p" > /dev/null
 install --force "$work/legacy-update" > /dev/null
 uninstall --all "$work/legacy-update" > /dev/null
 [ -z "$(ls -A "$work/legacy-update")" ] || fail "legacy update left files"
-ok "installs from older versions update and uninstall"
+ok "installs from before v1.2.0 update and uninstall"
+
+p="$work/v125"
+grep -v reviewer "$p/.github/.copilot-orchestrator" > "$work/marker"
+(cd "$p" && cksum < .github/agents/implementer.agent.md) | { read -r sum size; echo ".github/agents/implementer.agent.md $sum $size"; } >> "$work/marker"
+cat "$work/marker" > "$p/.github/.copilot-orchestrator"
+cp -R "$p" "$work/v125-update"
+cp -R "$p" "$work/v125-own"
+uninstall --all "$p" > /dev/null
+[ -z "$(ls -A "$p")" ] || fail "uninstalling v1.2.5 left files"
+refute install "$work/v125-update" < /dev/null # asks before deleting the old worker
+echo y | install "$work/v125-update" > "$work/out"
+grep -q "delete  .github/agents/implementer.agent.md" "$work/out" || fail "did not list the old worker"
+[ ! -e "$work/v125-update/.github/agents/implementer.agent.md" ] || fail "update left the old worker"
+uninstall --all "$work/v125-update" > /dev/null
+[ -z "$(ls -A "$work/v125-update")" ] || fail "v1.2.5 update left files"
+ok "v1.2.5 updates and uninstalls, with its implementer"
+
+# Agents the user wrote, which the marker doesn't name.
+echo mine > "$work/v125-own/.github/agents/reviewer.agent.md"
+uninstall --force --all "$work/v125-own" > /dev/null
+[ "$(cd "$work/v125-own" && find . -type f)" = ./.github/agents/reviewer.agent.md ] || fail "deleted the user's own reviewer"
+p="$work/own-implementer"
+mkdir -p "$p/.github/agents"
+echo mine > "$p/.github/agents/implementer.agent.md"
+install "$p" < /dev/null > /dev/null
+install "$p" < /dev/null > /dev/null
+uninstall --force --all "$p" > /dev/null
+[ "$(cd "$p" && find . -type f)" = ./.github/agents/implementer.agent.md ] || fail "deleted the user's own implementer"
+ok "a reviewer or implementer the user wrote is kept"
 
 mkdir -p "$work/outside" "$work/ln1" "$work/ln2/.github/agents" "$work/ln3/.github" "$work/ro/.github/hooks" "$work/odd"
 ln -s "$work/outside" "$work/ln1/.github"
 echo shared > "$work/shared"
-ln -s "$work/shared" "$work/ln2/.github/agents/implementer.agent.md"
+ln -s "$work/shared" "$work/ln2/.github/agents/reviewer.agent.md"
 chmod 555 "$work/ro/.github/hooks"
 echo file > "$work/odd/.github"
 mkdir -p "$work/oldfolder/.github/agents/orchestrator.agent.md"
@@ -178,7 +212,7 @@ install "$work/ln3" > /dev/null
 mv "$work/ln3/.github" "$work/moved"
 ln -s "$work/moved" "$work/ln3/.github"
 refute uninstall --force "$work/ln3"
-[ -e "$work/moved/agents/implementer.agent.md" ] || fail "uninstall deleted files outside the project"
+[ -e "$work/moved/agents/reviewer.agent.md" ] || fail "uninstall deleted files outside the project"
 ok "symlinks and read-only folders stop before any change"
 
 # Copies that fail after writing part of a file, with a fake cp.
@@ -191,13 +225,13 @@ FAKE
 chmod +x "$work/badbin/cp"
 bad_install() { PATH="$work/badbin:$PATH" FAIL_ON="$bad" "$BASH" "$repo/install.sh" --force "$@"; }
 mkdir -p "$work/mine/.github/agents"
-cp "$repo/template/.github/agents/implementer.agent.md" "$work/mine/.github/agents/"
+cp "$repo/template/.github/agents/reviewer.agent.md" "$work/mine/.github/agents/"
 printf 'node_modules' > "$work/mine/.gitignore"
 mkdir "$work/older"
 install "$work/older" > /dev/null
 echo old > "$work/older/.github/agents/orchestrator-careful.agent.md"
 echo old > "$work/older/.github/agents/orchestrator.agent.md"
-for bad in orchestrator-antigravity.agent.md implementer.agent.md copilot-instructions.md; do
+for bad in orchestrator-antigravity.agent.md reviewer.agent.md copilot-instructions.md; do
   mkdir "$work/fresh"
   refute bad_install "$work/fresh"
   [ -z "$(ls -A "$work/fresh")" ] || fail "failed install left files ($bad)"
@@ -213,7 +247,7 @@ for bad in orchestrator-antigravity.agent.md implementer.agent.md copilot-instru
   done
 done
 refute uninstall "$work/mine" # never installed, so there is nothing to remove
-[ -e "$work/mine/.github/agents/implementer.agent.md" ] || fail "uninstall deleted a file that was there first"
+[ -e "$work/mine/.github/agents/reviewer.agent.md" ] || fail "uninstall deleted a file that was there first"
 ok "a failed install changes nothing"
 
 p="$work/locked"
@@ -256,7 +290,7 @@ printf 'mine/\n\n' > "$work/from-fresh/.gitignore"
 chmod 600 "$work/from-fresh/.gitignore"
 install "$work/from-install" > /dev/null
 cp -R "$work/from-install" "$work/from-upgrade"
-echo old > "$work/from-upgrade/.github/agents/implementer.agent.md"
+echo old > "$work/from-upgrade/.github/agents/reviewer.agent.md"
 echo old > "$work/from-upgrade/.github/agents/orchestrator.agent.md"
 p="$work/undo"
 count=0
@@ -295,7 +329,7 @@ if [ ! -e "$ONCE" ]; then
 fi
 exec /bin/mv "$@"
 FAKE
-for f in .gitignore .github/copilot-instructions.md .github/agents/implementer.agent.md .github/hooks/snapshot.sh; do
+for f in .gitignore .github/copilot-instructions.md .github/agents/reviewer.agent.md .github/hooks/snapshot.sh; do
   rm -rf "${p:?}" "${work:?}/once"
   mkdir "$p"
   echo mine > "$p/.gitignore"
@@ -318,7 +352,7 @@ for kind in utf16le utf16be nul; do
   cat "$work/ignore" > "$p/.gitignore"
   refute uninstall --force --all "$p"
   cmp "$work/ignore" "$p/.gitignore"
-  [ -e "$p/.github/agents/implementer.agent.md" ] || fail "uninstall removed files before refusing"
+  [ -e "$p/.github/agents/reviewer.agent.md" ] || fail "uninstall removed files before refusing"
   rm -rf "${p:?}/.github"
   refute install "$p"
   cmp "$work/ignore" "$p/.gitignore"
@@ -336,7 +370,7 @@ ok ".gitignore is kept byte for byte, and refused if it is not text"
 p="$work/notes"
 mkdir "$p"
 install "$p" > /dev/null
-for text in "my own notes" ".github/agents/implementer.agent.md not-a-number 1" "../../outside 1 2"; do
+for text in "my own notes" ".github/agents/reviewer.agent.md not-a-number 1" "../../outside 1 2"; do
   echo "$text" >> "$p/.github/.copilot-orchestrator"
   rm -rf "${work:?}/before"
   cp -R "$p" "$work/before"
