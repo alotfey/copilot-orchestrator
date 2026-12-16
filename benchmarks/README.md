@@ -56,3 +56,21 @@ Five runs on the same day, $2.28 in total, after the instructions were changed t
 - **Still not perfect.** In the first Go run, the second reviewer called a hang after `runtime.Goexit()` a side note, and the agent left it in and told the user. In the second, the last fix came after the one allowed follow-up, so nobody reviewed it, and the summary said so.
 - **It costs more.** Over the three tasks, antigravity mode cost about 29% less than Opus alone, not 51% as in v1.3.0's test of other tasks. Careful mode cost more than Opus alone.
 - For the last three runs, the reviewers were allowed to use temp folders, and their own tests ran. Without that, all of them were blocked in Go.
+
+## A small test of the instructions after v1.6.0
+
+Five runs on the same day, $1.51 in total. All could use temp folders. One line about the probe changed between the third and the fourth run.
+
+| Task | Mode | Cost | Seconds | Result |
+|---|---|---|---|---|
+| `go-batcher` | antigravity | $0.36 | 142 | 16 of 16 hidden tests |
+| `go-batcher` | careful | $0.86 | 340 | 16 of 16 hidden tests |
+| Read lines that the first review missed, no fixes | `reviewer` alone | $0.18, then $0.05 | 81, then 19 | read exactly those lines |
+| A planted mistake in files whose changes git hides | `reviewer` alone | $0.05 | 19 | found it |
+
+- **Both Go runs did the second review**, only on the fixes, and ended with the new line about which reviews ran. In careful mode, that review found two problems in the new tests. The agent fixed them, and said that nobody reviewed this last edit.
+- **The hidden mistake** was the deletion of a check that existed only in uncommitted work. The reviewer found it with the two IDs in the list. The last commit doesn't have that work.
+- **The last two rows are not complete runs.** The reviewer was started directly, with a request written by hand. No agent has needed a second review only for unread parts yet.
+- Reading missed lines first cost $0.18, because the reviewer also ran a full test script. The instructions now say that it isn't needed, and the repeat cost $0.05. It still ran the project's tests and called that a partial probe.
+- The costs agree with the earlier test: antigravity mode is cheaper than Opus alone ($0.55 for this task), careful mode is more expensive.
+- `tests/check-review.rb` flagged two of the eight replies for a defect under NOTES. Both were false alarms: a test that would catch a hang, and a deadlock that can't happen with the project's Go version. The agent left that second note out of its summary.

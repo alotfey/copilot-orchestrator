@@ -476,7 +476,7 @@ grep -q '^EMPTY: ' "$work/out" || fail "an ignored file showed up"
 echo small > "z file"
 save "$state" > "$work/out"
 [ "$(wc -c < "$work/out")" -lt 1000 ] || fail "the list of files holds their content"
-[ "$(grep '^lines ' "$work/out")" = "$(cat "$(saved).files")" ] || fail "the list next to the diff is missing or different"
+[ "$(grep -v '^SAVED: ' "$work/out")" = "$(cat "$(saved).files")" ] || fail "the list next to the diff is missing or different"
 big="$(sed -n 's/^lines \([0-9]*\)-\([0-9]*\), 3[0-9]* bytes: a.data.min.json .*/\1,\2/p' "$work/out")"
 last="$(sed -n 's/^lines \([0-9]*\)-\([0-9]*\), .*z file.*/\1,\2/p' "$work/out")"
 [ -n "$big" ] && [ "$(sed -n "${last}p" "$(saved)" | grep -c '^+small$')" = 1 ] || fail "wrong line numbers: $(cat "$work/out")"
@@ -548,6 +548,63 @@ for locale in en_US.UTF-8 C.UTF-8 C; do
   [ "$(awk '/^lines /{ sum += $3 } END { print sum }' "$work/out")" = "$(wc -c < "$(saved)" | tr -d ' ')" ] || fail "wrong byte counts with $locale"
 done
 grep -q 'CONTENT NOT SHOWN: a/logo.txt' "$work/out" || fail "did not say that a change is hidden"
+
+# A hidden change and a hidden deletion can be read with the two IDs in the list, also if HEAD is older.
+echo "uncommitted work" >> logo.txt
+echo gone > gone.txt
+echo 'gone.txt -diff' >> .gitattributes
+id="$("$snap")"
+echo "agent work" >> logo.txt
+rm gone.txt
+save "$id" -W > "$work/out"
+[ "$(grep -c 'CONTENT NOT SHOWN' "$work/out")" = 2 ] || fail "did not mark both hidden changes"
+before="$(sed -n 's/^BEFORE: //p' "$(saved).files")"
+after="$(sed -n 's/^STATE: //p' "$(saved).files")"
+[ "$before" = "$id" ] || fail "wrong ID for the state before"
+[ "$(git diff --text --no-textconv "$before" "$after" -- logo.txt gone.txt | grep '^[-+][^-+]')" = "-gone
++agent work" ] || fail "the IDs don't show the hidden lines"
+
+# Files that git was told to ignore changes in, and files that a sparse checkout left out.
+git clone -q "$p" "$work/flags"
+cd "$work/flags"
+git update-index --assume-unchanged config.txt
+git update-index --skip-worktree logo.txt
+index="$(cksum < .git/index)"
+id="$("$snap")"
+save "$id" | grep -q '^EMPTY: ' || fail "marked files look changed"
+echo agent >> config.txt
+echo agent >> logo.txt
+save "$id" > "$work/out"
+[ "$(names)" = "config.txt logo.txt " ] || fail "a marked file hid its change: $(cat "$work/out")"
+[ "$index" = "$(cksum < .git/index)" ] || fail "snapshot changed the marks in the real index"
+git clone -q "$p" "$work/sparse"
+cd "$work/sparse"
+git sparse-checkout set --no-cone /api > /dev/null 2>&1
+[ ! -e config.txt ] || fail "the test needs a sparse checkout"
+id="$("$snap")"
+save "$id" | grep -q '^EMPTY: ' || fail "a sparse checkout looks changed"
+echo agent >> api/code.txt
+save "$id" > "$work/out"
+[ "$(names)" = "api/code.txt " ] || fail "wrong changes in a sparse checkout: $(cat "$work/out")"
+cd "$p"
+index="$(cksum < .git/index)"
+
+# A text conversion that drops lines must not hide a change.
+git config diff.summary.textconv 'head -n 1'
+printf 'config.txt diff=summary\n' > .gitattributes
+printf 'header\nold\n' > config.txt
+id="$("$snap")"
+save "$id" -W | grep -q '^EMPTY: ' || fail "an unchanged project is not empty"
+printf 'header\nnew\n' > config.txt
+save "$id" -W > "$work/out"
+[ "$(names)" = "config.txt " ] || fail "a text conversion hid a change: $(cat "$work/out")"
+echo code >> api/code.txt
+save "$id" -W > "$work/out"
+[ "$(names)" = "api/code.txt config.txt " ] || fail "a text conversion hid one of two changes: $(cat "$work/out")"
+for text in "$(cat "$(saved)")" "$("$snap" "$id")"; do
+  [ "$(grep -xc -e '-old' -e '+new' <<< "$text")" = 2 ] || fail "a text conversion hid the changed lines"
+done
+[ "$index" = "$(cksum < .git/index)" ] || fail "snapshot changed the index"
 cd "$work"
 ok "snapshot covers the whole project from any folder, stays out of it, and counts bytes"
 

@@ -52,7 +52,7 @@ curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/main/i
 To pin a version, use its tag in both places:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/v1.6.0/install.sh | bash -s -- --ref v1.6.0 /path/to/project
+curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/v1.7.0/install.sh | bash -s -- --ref v1.7.0 /path/to/project
 ```
 
 Then fill in `.github/copilot-instructions.md` in your project with your real build, test and lint commands. This saves credits on every run, because the agents stop searching for them.
@@ -170,10 +170,12 @@ Copilot doesn't count credits for these models, so don't rely on `/limits`. Set 
 
 ### Which mode?
 
-| Pick | When |
-|---|---|
-| `orchestrator-antigravity` | Most work: features, fixes, tests, refactors |
-| `orchestrator-careful` | Mistakes are costly: payments, authentication, data migrations, or code with few tests |
+| Pick | When | Cost vs Opus alone, v1.6.0 | v1.3.0 |
+|---|---|---|---|
+| `orchestrator-antigravity` | Most work: features, fixes, tests, refactors | about 29% less (4 runs, 3 tasks) | 51% less |
+| `orchestrator-careful` | Mistakes are costly: payments, authentication, data migrations, or code with few tests | about 49% **more** (1 run, concurrent code) | 27% less |
+
+The two versions were tested on different tasks, and these are very small samples, so they are no promise. Most of the cost of careful mode is the two kinds of review: $0.55 of $0.82 in that run. [Details](benchmarks/README.md)
 
 ## Check your savings
 
@@ -233,7 +235,7 @@ If the log, plan or diff file exists, it stays, along with its `.gitignore` line
 
 ### Your uncommitted work
 
-Before the agents change anything, `.github/hooks/snapshot.sh` records the state of your project, so the review covers only what changed after that, even in files you were already editing. The diff it reviews is saved in a new file in your system's temp folder, which only you can open and which your system deletes later. Anything you edit while the agents are working shows up in the review too, because git can't tell who made a change. The script doesn't stage or change your files. Files that git ignores don't show up, so Sonnet is told to give the reviewers those changes separately, with secret values hidden. Without a git repo there is no snapshot, and it is told to give them the old and new lines instead. The script stores a copy of new files that aren't ignored inside `.git` until git cleans up, so keep secrets in `.gitignore`.
+Before the agents change anything, `.github/hooks/snapshot.sh` records the state of your project, so the review covers only what changed after that, even in files you were already editing. The diff it reviews is saved in a new file in your system's temp folder, which only you can open and which your system deletes later. Anything you edit while the agents are working shows up in the review too, because git can't tell who made a change. The script doesn't stage or change your files. Files that git ignores don't show up, so Sonnet is told to give the reviewers those changes separately, with secret values hidden. Changes that git's settings would hide do show up, such as in files marked `assume-unchanged`. Without a git repo there is no snapshot, and it is told to give them the old and new lines instead. The script stores a copy of new files that aren't ignored inside `.git` until git cleans up, so keep secrets in `.gitignore`.
 
 The agents are told to leave your edits alone. That is an instruction, not a guarantee, so commit first if the work matters.
 

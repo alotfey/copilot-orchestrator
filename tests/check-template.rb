@@ -23,38 +23,42 @@ LEAD = {
     1 => [/before any edit/i, /only `\.github\/hooks\/snapshot\.sh`/, /BASELINE/, /original lines/],
     3 => [/\btests\b/],
     4 => [/\ACHECK/, /without a pipe/, /exit=\$\?/, /AND the output/, /probe/, /\bat most 3 such repair rounds per request\b/i],
-    5 => [/\AREVIEW/, /--save <BASELINE>/, /EMPTY/, /never use an older diff/i, /DIFF REVIEW/, /<path>\.files/, /your own probe ran/,
-          /`reviewer`/, /never skip the review/i, /REVIEWED STATE/],
-    6 => [/\AFIX every MUST FIX item/, /\btest\b/, /CHECK again \(step 4 only\)/, /NOTE that describes .* counts as MUST FIX/,
-          /`FOLLOW-UP: needed`/, /`FOLLOW-UP: not needed, because/, /`FOLLOW-UP: blocked, because/, /marked RISKY/,
-          /different from what the reviewer said/, /--save <REVIEWED STATE>/, *RISKS],
-    7 => [/\AFINISH/, /your probe and each reviewer's probe/, /did not run/, /nobody reviewed/, /not a passed review/]
+    5 => [/\AREVIEW/, /--save <BASELINE>/, /never use an older diff/i, /old and new lines of those changes instead/, /never invent a path or an ID/i,
+          /DIFF REVIEW/, /<path>\.files/, /your own probe ran/, /`reviewer`/, /never skip the review/i, /REVIEWED STATE/],
+    6 => [/\ARESOLVE every reply, also the last one, before you look at its VERDICT/, /\bhang\b.*under NOTES or next to a PASS.*is a finding/,
+          /fix it and add its test/, /report it as open/, /CHECK again \(step 4 only\)/, /Without edits, your results still count/,
+          /a FOLLOW-UP is needed if/, /marked RISKY/, /different from what the reviewer said/, *RISKS, /remembers nothing/, /the user's request word for word/,
+          /if you edited: .*--save <REVIEWED STATE>/, /for unread parts: the path of the first diff and the exact line ranges/,
+          /If you didn't edit, send only these\. Don't save a new diff/, /RESOLVE its reply too/, /only because its reply has the wrong form/],
+    7 => [/\AFINISH/, /your probe and each reviewer's probe/, /did not run/, /follow-up <ran \| not needed \| didn't happen/, /open: </, /last edit reviewed: <yes \| no>/,
+          /not a passed review/]
   },
   "rules" => [/never run `git stash`/i, /never weaken/i, /time limit/, /live services/,
-              /^- Never say the work is done unless all checks pass, .*MUST FIX item is fixed.*FOLLOW-UP/]
+              /^- Never say the work is done unless all checks pass, .*every finding is resolved.*FOLLOW-UP/]
 }.freeze
 REVIEWER = {
   "model" => SONNET, "effort" => "high",
   "tools" => %w[read search execute],
   "steps" => {
     1 => [/<path>\.files/, /wc -c/, /only the path/, /\bALL functional changes including the tests\b/, /not reading/, /cut -c/,
-          /generated/, /dependencies/, /CONTENT NOT SHOWN/, /BASELINE/],
+          /generated/, /dependencies/, /CONTENT NOT SHOWN/, /diff --text --no-textconv <BEFORE> <STATE>/, /never with HEAD/, /BASELINE/],
     2 => [/request/, /CALLS name: fails when/],
     3 => [/\bALWAYS\b/i, /stdin/, /live services/, /blocked/],
     4 => [/REPLY/]
   },
-  "rules" => [/write nothing into it/i, /`stash`/, /within 20 seconds/, /^VERDICT: PASS \| FIX \| INCOMPLETE$/, /^PROBE: /, /^COVERAGE: /,
+  "rules" => [/write nothing into it/i, /`stash`/, /within 20 seconds/, /^VERDICT: PASS \| FIX \| INCOMPLETE$/, /^PROBE: .*"partly" needs at least one case of your own that ran/, /^COVERAGE: .*line ranges/,
               /^MUST FIX: .*RISKY/, *RISKS, /^PASS needs complete COVERAGE and no MUST FIX/,
-              /^MUST FIX is for every real mistake, however rare: wrong results, crashes, hangs, unmet requirements/, /never put one of those under NOTES/i]
+              /^MUST FIX is for every real mistake, however rare: wrong results, crashes, hangs, unmet requirements/, /never put one of those under NOTES/i,
+              /^On a FOLLOW-UP you get a diff of the fixes, line ranges .*or both/, /don't start the first review again/, /only unread parts, don't probe unless they raise a doubt/]
 }.freeze
 AGENTS = {
   "orchestrator-antigravity" => LEAD.merge("steps" => LEAD["steps"].merge(
     5 => LEAD["steps"][5] + [/`reviewer` agent once/],
-    6 => LEAD["steps"][6] + [/COVERAGE was incomplete/, /\bOne FOLLOW-UP call at most\b/]
+    6 => LEAD["steps"][6] + [/COVERAGE was incomplete/, /goes to `reviewer`/, /\bOne FOLLOW-UP call at most\b/, /Nobody reviews what you fix after that/]
   )),
   "orchestrator-careful" => LEAD.merge("steps" => LEAD["steps"].merge(
     5 => LEAD["steps"][5] + [/BOTH reviewers at the same time/, /`reviewer-opus`/],
-    6 => LEAD["steps"][6] + [/BOTH reviewers/, /read by neither reviewer/, /`reviewer-opus`/, /\bat most 3 times\b/]
+    6 => LEAD["steps"][6] + [/read by neither reviewer \(if only one missed it, just name it/, /goes to `reviewer-opus`/, /\bat most 3 times\b/]
   )),
   "reviewer" => REVIEWER,
   "reviewer-opus" => REVIEWER.merge("model" => OPUS, "effort" => "medium")
@@ -166,14 +170,30 @@ lead = "agents/orchestrator-antigravity.agent.md"
   "old diff file" => replace.(careful, /Never use an older diff\./, ""),
   "hidden exit status" => replace.(careful, / and without a pipe \([^)]*\)/, ""),
   "two versions of a step" => replace.(careful, /^7\. /, "6. Skip this.\n7. "),
-  "follow-up only for long fixes" => replace.(lead, /It is needed, .*/, "It is needed if the fix is longer than 1,000 lines."),
+  "follow-up only for long fixes" => replace.(lead, /a FOLLOW-UP is needed if .*/, "a FOLLOW-UP is needed if the fix is longer than 1,000 lines."),
   "follow-up doesn't cover concurrent code" => replace.(lead, /code that runs at the same time as other code \([^)]*\), /, ""),
-  "no follow-up decision" => replace.(lead, /decide, in one line before you go on: .*?\. It/, "go on. It"),
+  "a PASS closes a reply with a hang in its notes" => replace.(lead, /, also under NOTES or next to a PASS, however rare,/, ""),
+  "the verdict comes before the findings" => replace.(careful, /, before you look at its VERDICT/, ""),
+  "the last reply is not resolved" => replace.(careful, /, also the last one/, ""),
+  "the reply to a follow-up is not resolved" => replace.(lead, / RESOLVE its reply too\./, ""),
+  "the summary mixes up the decision and what ran" => replace.(lead, /follow-up <ran \| not needed/, "follow-up <not needed"),
+  "the summary hides an unreviewed last edit" => replace.(lead, /; last edit reviewed: <yes \| no>/, ""),
+  "unread parts are sent without their lines" => replace.(lead, / and the exact line ranges/, ""),
+  "an empty diff counts as read" => replace.(careful, / If you didn't edit, send only these\..*/, ""),
+  "a follow-up relies on memory" => replace.(lead, /, which remembers nothing/, ""),
+  "all checks run again without edits" => replace.(lead, / Without edits, your results still count[^.]*\./, ""),
+  "a call only for the form of a reply" => replace.(careful, / Never call a reviewer only because.*/, ""),
+  "a gap of one reviewer is hidden" => replace.(careful, / \(if only one missed it, just name it in the summary\)/, ""),
+  "a path is invented" => replace.(lead, / Never invent a path or an ID\./, ""),
+  "a hidden change is compared with HEAD" => replace.(worker, /<BEFORE> <STATE>/, "HEAD"),
+  "project checks count as a probe" => replace.(worker, / "partly" needs at least one case[^.]*\./, ""),
+  "a follow-up ignores unread parts" => replace.(worker, /, line ranges of the first diff that nobody read, or both/, ""),
+  "reading costs a full probe" => replace.(worker, / If you got only unread parts[^.]*\./, ""),
+  "a follow-up starts over" => replace.(worker, /, but don't start the first review again/, ""),
   "follow-up compares with the wrong state" => replace.(lead, /--save <REVIEWED STATE>/, "--save <BASELINE>"),
   "fixing runs the first review again" => replace.(lead, /CHECK again \(step 4 only\)/, "do steps 4 and 5 again"),
-  "lead ignores a defect in the notes" => replace.(lead, /A NOTE that describes[^.]*\. /, ""),
   "lead hides its own missing probe" => replace.(lead, /whether your probe and each reviewer's probe ran, /, ""),
-  "an open review counts as passed" => replace.(lead, / A review with incomplete COVERAGE.*/, ""),
+  "an open review counts as passed" => replace.(lead, / With anything open.*/, ""),
   "reviewer doesn't get the list of files" => replace.(lead, / \(its list is in `<path>\.files`\)/, ""),
   "exit 0 is enough" => replace.(lead, /AND the output the project asks for/, ""),
   "done without conditions" => replace.(lead, /^- Never say the work is done.*\n/, ""),

@@ -1,5 +1,28 @@
 # Changelog
 
+## v1.7.0 - 2026-12-16
+
+Fixes from a third outside review, tried in five live runs. `benchmarks/` has the details. The highest number of reviews stays the same: two calls in everyday mode, and five in careful mode.
+
+Review diff
+
+- Git's text conversion (`textconv`) can no longer hide a change. Before, the diff could be empty or leave out a file without a warning
+- Changes in files marked `assume-unchanged` or `skip-worktree` show up too
+- The list of files has the IDs before and after, so a reviewer can read a change or a deletion that git only shows as "Binary files differ"
+
+Agents
+
+- The agent must settle every finding in a reply before it looks at the verdict, also after the last review. Before, a hang that a reviewer called a side note stayed in the code next to a PASS
+- A follow-up review can be about fixes, about parts of the first diff that nobody read, or both. It gets the request and the exact lines, and doesn't start the first review again
+- If nothing was edited after the review, the checks don't run again
+- The summary has one line about what really happened: which reviews ran, what is open, and whether the last edit was reviewed
+- Repeating the project's checks no longer counts as a reviewer's own test
+- A reviewer that only reads missed lines doesn't need its own test script, which made such a review much cheaper in one try
+
+Tests
+
+- `tests/check-review.rb` rejects replies with blank or contradictory findings and an unknown coverage, and no longer confuses unread command output with unread code
+
 ## v1.6.0 - 2026-12-16
 
 Fixes from a second outside review, tried in five live runs. **The agents cost more than before**, because risky fixes now get a second review: `orchestrator-antigravity` was about 29% cheaper than Opus alone in this small test, and `orchestrator-careful` was more expensive than Opus alone on concurrent code. `benchmarks/` has the details.

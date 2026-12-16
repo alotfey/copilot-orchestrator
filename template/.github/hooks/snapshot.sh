@@ -3,8 +3,8 @@
 # It can't tell who made a change: edits the user makes after the snapshot show up too.
 #   snapshot.sh                      print an ID for the project's current state
 #   snapshot.sh <id> [args]          git diff from that ID to now (args: --stat, -- path)
-#   snapshot.sh --save <id> [args]   save that diff in a new private file, and print its path, the ID of the
-#                                    state it shows, and the lines and bytes of each file (also in <path>.files)
+#   snapshot.sh --save <id> [args]   save that diff in a new private file, and print its path, the IDs before and
+#                                    after, and the lines and bytes of each file (also in <path>.files)
 # Covers staged, unstaged and new files, but not git-ignored ones. Uses a temporary index, so nothing gets staged or changed.
 # shortcut: new files that aren't ignored are copied into .git until git cleans up; slow if they are huge.
 # shortcut: saved diffs stay in the system's temp folder until the system cleans it.
@@ -34,16 +34,21 @@ private_folder() {
   return 1
 }
 
-# The whole project, also from a subfolder and with diff.relative set.
-changes() { git --no-pager -c diff.relative=false diff --no-color --no-ext-diff "$old" "$now" "$@"; }
+# The whole project and the real lines, whatever git's settings and attributes say.
+changes() { git --no-pager -c diff.relative=false diff --no-color --no-ext-diff --no-textconv "$old" "$now" "$@"; }
 
 tmp="" saved="" f=""
 trap 'for f in "$tmp" "$saved"; do if [ -n "$f" ]; then rm -rf "$f"; fi; done' EXIT
 tmp="$(private_folder)"
 if [ -f "$real" ]; then cp "$real" "$tmp/index"; fi
 
-GIT_INDEX_FILE="$tmp/index" git add -A
-now="$(GIT_INDEX_FILE="$tmp/index" git write-tree)"
+in_copy() { GIT_INDEX_FILE="$tmp/index" git "$@"; }
+# Files that git was told to ignore changes in are changes too.
+for flag in --no-assume-unchanged --no-skip-worktree; do
+  in_copy -C "$top" ls-files -z | in_copy -C "$top" update-index "$flag" -z --stdin
+done
+in_copy -c core.sparseCheckout=false add -A
+now="$(in_copy write-tree)"
 
 if [ $# -eq 0 ]; then
   echo "$now"
@@ -63,12 +68,13 @@ if [ ! -s "$saved/review.diff" ]; then
   exit
 fi
 # LC_ALL=C counts bytes and accepts any encoding.
-LC_ALL=C awk '
+LC_ALL=C awk -v ids="BEFORE: $old\nSTATE: $now" '
+  BEGIN { print ids }
   function show() { if (name != "") printf "lines %d-%d, %d bytes%s: %s\n", first, NR - more, bytes, hidden, name }
   /^diff --git / { more = 1; show(); name = substr($0, 12); first = NR; bytes = 0; hidden = "" }
   /^Binary files .* differ$/ { hidden = ", CONTENT NOT SHOWN" }
   { bytes += length($0) + 1 }
   END { more = 0; show() }' "$saved/review.diff" > "$saved/review.diff.files"
-printf 'SAVED: %s\nSTATE: %s\n' "$saved/review.diff" "$now"
+echo "SAVED: $saved/review.diff"
 cat "$saved/review.diff.files"
 saved=""
