@@ -14,19 +14,23 @@ TOOLS = {
   "implementer" => %w[read search edit execute todo]
 }
 
+def text?(value)
+  value.is_a?(String) && !value.strip.empty?
+end
+
 def check_agent(path, name)
   return ["#{name}: file missing"] unless File.file?(path)
   front = File.read(path, encoding: "UTF-8")[/\A---\n(.*?)\n---\n/m, 1]
   data = front && YAML.safe_load(front)
   return ["#{name}: no frontmatter"] unless data.is_a?(Hash)
 
-  models = [data["models"] || data["model"]].flatten
+  models = data.key?("models") ? data["models"] : [data["model"]]
   errors = []
   errors << "name must match the file name" unless data["name"] == name
-  errors << "description missing" if data["description"].to_s.strip.empty?
-  errors << "model missing or blank" if models.any? { |m| m.to_s.strip.empty? }
+  errors << "description missing" unless text?(data["description"])
+  errors << "model must be text, or models a list of text" unless models.is_a?(Array) && models.any? && models.all? { |m| text?(m) }
   errors << "modelPolicy must be required" unless data["modelPolicy"] == "required"
-  errors << "wrong tools" unless data["tools"].is_a?(Array) && data["tools"].sort == TOOLS[name].sort
+  errors << "wrong tools" unless data["tools"].is_a?(Array) && (data["tools"] | TOOLS[name]).size == TOOLS[name].size && data["tools"].size == TOOLS[name].size
   if name == "implementer"
     errors << "include-custom-instructions must be true" unless data["include-custom-instructions"] == true
     errors << "user-invocable must be false" unless data["user-invocable"] == false
@@ -45,8 +49,8 @@ def check(dir)
   end
   hooks = JSON.parse(File.read("#{dir}/hooks/subagent-log.json"))["hooks"] || {}
   { "subagentStart" => "start", "subagentStop" => "stop" }.each do |event, arg|
-    commands = (hooks[event] || []).map { |h| h["bash"] }
-    errors << "#{event} hook missing" unless commands == ["./.github/hooks/log-subagent.sh #{arg}"]
+    expected = [{ "type" => "command", "bash" => "./.github/hooks/log-subagent.sh #{arg}", "timeoutSec" => 10 }]
+    errors << "#{event} hook missing or wrong" unless hooks[event] == expected
   end
   errors
 rescue JSON::ParserError
@@ -71,6 +75,13 @@ careful = "agents/orchestrator-careful.agent.md"
   "invalid YAML" => replace.(worker, /^name: /, "name: ["),
   "wrong name" => replace.(worker, /^name: .*/, "name: worker"),
   "blank model" => replace.(worker, /^models: .*/, 'models: [""]'),
+  "empty model list" => replace.(worker, /^models: .*/, "models: []"),
+  "null models" => replace.(worker, /^models: .*/, "models:"),
+  "boolean model" => replace.(worker, /^models: .*/, "models: [true]"),
+  "number model" => replace.(worker, /^models: .*/, "models: [42]"),
+  "nested model list" => replace.(worker, /^models: .*/, 'models: [["a"]]'),
+  "models is not a list" => replace.(worker, /^models: .*/, "models: a"),
+  "number tool" => replace.(worker, /^tools: \["read"/, "tools: [1"),
   "no model" => replace.(careful, /^model: .*\n/, ""),
   "no modelPolicy" => replace.(careful, /^modelPolicy: .*\n/, ""),
   "planner can edit" => replace.(careful, /^tools: \[/, 'tools: ["edit", '),
@@ -78,6 +89,7 @@ careful = "agents/orchestrator-careful.agent.md"
   "hook script deleted" => ->(dir) { FileUtils.rm("#{dir}/hooks/log-subagent.sh") },
   "hook script not executable" => ->(dir) { File.chmod(0o644, "#{dir}/hooks/snapshot.sh") },
   "hook event missing" => replace.("hooks/subagent-log.json", /subagentStop/, "other"),
+  "wrong hook type" => replace.("hooks/subagent-log.json", /"command"/, '"prompt"'),
   "broken JSON" => replace.("hooks/subagent-log.json", /\A\{/, "")
 }.each do |name, break_it|
   Dir.mktmpdir do |tmp|

@@ -29,6 +29,10 @@ printf '{"sessionId":"s",\r\n"agentName": "implementer","response":"\\"agentName
 (cd "$p" && ./.github/hooks/log-subagent.sh stop < "$work/event" && echo '{}' | ./.github/hooks/log-subagent.sh start)
 [ "$(cut -d ' ' -f 3- "$gh/agent-runs.log")" = "stop  implementer
 start unknown" ] || fail "wrong log: $(cat "$gh/agent-runs.log")"
+printf '{\n\t"agentName":\n\t\t"implementer"\n}' | (cd "$p" && ./.github/hooks/log-subagent.sh stop)
+printf '{"agentName":"impl' | (cd "$p" && ./.github/hooks/log-subagent.sh stop)
+[ "$(tail -n 2 "$gh/agent-runs.log" | cut -d ' ' -f 3-)" = "stop  implementer
+stop  unknown" ] || fail "wrong log for split or broken JSON"
 rm "${gh:?}/agent-runs.log"
 ok "hook logs the agent name and nothing else"
 
@@ -107,14 +111,13 @@ mkdir "$p"
 install "$p" > /dev/null
 install --force "$p" > /dev/null # an update must not forget which .gitignore lines are ours
 echo "my tuning" >> "$p/.github/agents/implementer.agent.md"
-uninstall "$p" > "$work/out"
-[ "$(cd "$p" && find .github -type f | sort)" = ".github/.copilot-orchestrator
-.github/agents/implementer.agent.md
-.github/copilot-instructions.md" ] || fail "uninstall should keep only the edited agent"
-grep -q "you changed them" "$work/out" || fail "uninstall did not say what it kept"
+cp -R "$p" "$work/before"
+refute uninstall --all "$p"
+diff -r "$work/before" "$p" || fail "uninstall removed files although one was edited"
+{ uninstall "$p" 2>&1 || true; } | grep -x '  .github/agents/implementer.agent.md' > /dev/null || fail "uninstall did not list the edited file"
 uninstall --force --all "$p" > /dev/null
 [ -z "$(ls -A "$p")" ] || fail "--force left files"
-ok "uninstall keeps edited agents unless --force"
+ok "uninstall removes nothing if a file was edited, unless --force"
 
 # Before v1.2.0 the marker had only .gitignore lines, and there was no snapshot.sh.
 p="$work/legacy"
@@ -123,7 +126,7 @@ install "$p" > /dev/null
 grep '^[^ ]*$' "$p/.github/.copilot-orchestrator" > "$work/marker"
 cat "$work/marker" > "$p/.github/.copilot-orchestrator"
 echo mine > "$p/.github/hooks/snapshot.sh"
-uninstall "$p" > "$work/out"
+if uninstall "$p" > "$work/out" 2>&1; then fail "older install should need --force"; fi
 grep -q "older version" "$work/out" || fail "no message about the older version"
 [ -e "$p/.github/agents/implementer.agent.md" ] || fail "deleted files it could not check"
 cp -R "$p" "$work/legacy-update"
@@ -140,11 +143,12 @@ echo shared > "$work/shared"
 ln -s "$work/shared" "$work/ln2/.github/agents/implementer.agent.md"
 chmod 555 "$work/ro/.github/hooks"
 echo file > "$work/odd/.github"
-for p in ln1 ln2 ro odd; do refute install --force "$work/$p"; done
+mkdir -p "$work/oldfolder/.github/agents/orchestrator.agent.md"
+for p in ln1 ln2 ro odd oldfolder; do refute install --force "$work/$p"; done
 chmod 755 "$work/ro/.github/hooks"
 [ -z "$(ls -A "$work/outside")" ] || fail "wrote outside the project"
 grep -qx shared "$work/shared" || fail "wrote through a symlink"
-[ -z "$(find "$work/ro" -type f)" ] || fail "stopped half way"
+[ -z "$(find "$work/ro" "$work/oldfolder" -type f)" ] || fail "stopped half way"
 ln -s ../AGENTS.md "$work/ln3/.github/copilot-instructions.md" # never written to, so a link is fine
 install "$work/ln3" > /dev/null
 [ ! -e "$work/ln3/AGENTS.md" ] || fail "wrote through the instructions link"
@@ -153,6 +157,31 @@ ln -s "$work/moved" "$work/ln3/.github"
 refute uninstall --force "$work/ln3"
 [ -e "$work/moved/agents/implementer.agent.md" ] || fail "uninstall deleted files outside the project"
 ok "symlinks and read-only folders stop before any change"
+
+# A copy that fails half way, with a fake cp.
+mkdir "$work/badbin" "$work/half" "$work/half2" "$work/half3"
+cat > "$work/badbin/cp" <<'FAKE'
+#!/bin/sh
+case "$2" in *implementer*) exit 1 ;; esac
+exec /bin/cp "$@"
+FAKE
+chmod +x "$work/badbin/cp"
+bad_install() { PATH="$work/badbin:$PATH" "$BASH" "$repo/install.sh" "$@"; }
+refute bad_install "$work/half"
+uninstall --all "$work/half" > /dev/null
+[ -z "$(ls -A "$work/half")" ] || fail "could not clean up a failed install"
+refute bad_install "$work/half2"
+install "$work/half2" > /dev/null
+diff -r -x .copilot-orchestrator "$repo/template/.github" "$work/half2/.github"
+install "$work/half3" > /dev/null
+echo old > "$work/half3/.github/agents/implementer.agent.md"
+refute bad_install --force "$work/half3"
+install --force "$work/half3" > /dev/null
+for p in half2 half3; do
+  uninstall --all "$work/$p" > /dev/null
+  [ -z "$(ls -A "$work/$p")" ] || fail "re-running did not repair $p"
+done
+ok "a failed install can be re-run or uninstalled"
 
 p="$work/snap"
 snap="$repo/template/.github/hooks/snapshot.sh"

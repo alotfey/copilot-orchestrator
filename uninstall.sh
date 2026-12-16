@@ -18,9 +18,9 @@ usage() {
 Usage: uninstall.sh [--force] [--all] [project-path]
 
 Removes the agents and hooks from project-path (default: current directory).
-Files you changed since installing are kept.
+If you changed any of them since installing, nothing is removed.
 
-  --force   also delete agent and hook files you changed
+  --force   delete agent and hook files even if you changed them
   --all     also delete $INSTRUCTIONS, even if you wrote it yourself
 USAGE
 }
@@ -31,7 +31,7 @@ die() { echo "Error: $*" >&2; exit 1; }
 fingerprint() { cksum < "$1/$2" | { read -r sum size _; echo "$2 $sum $size"; }; }
 
 main() {
-  local all=0 force=0 legacy=0 kept="" target="" f line tmp
+  local all=0 force=0 legacy=0 kept="" remove="" target="" f line tmp
 
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -65,27 +65,31 @@ main() {
     [ -e "$f" ] || continue
     case "$legacy$f" in 1*/snapshot.sh) continue ;; esac # not ours: older versions didn't have it
     if [ "$force" -eq 1 ] || grep -qxF "$(fingerprint "$target" "$f")" "$MARKER"; then
-      rm -f "${target:?}/${f:?}"
+      remove="$remove $f"
     else
       kept="$kept  $f
 "
     fi
   done
 
+  # All or nothing: the files need each other, so deleting some would break the rest.
+  if [ -n "$kept" ]; then
+    if [ "$legacy" -eq 1 ]; then
+      echo "An older version installed these files and didn't record whether you changed them:"
+    else
+      echo "You changed these files after installing:"
+    fi
+    printf '%s' "$kept"
+    die "nothing was removed. Copy anything you want to keep, then run uninstall again with --force."
+  fi
+  for f in $remove; do
+    rm -f "${target:?}/${f:?}"
+  done
+
   if [ "$all" -eq 1 ]; then
     rm -f "${target:?}/${INSTRUCTIONS:?}"
   elif [ -e "$INSTRUCTIONS" ]; then
     echo "Kept $INSTRUCTIONS (use --all to delete it)"
-  fi
-
-  if [ -n "$kept" ]; then
-    if [ "$legacy" -eq 1 ]; then
-      echo "Kept these files, because an older version installed them and didn't record whether you changed them:"
-    else
-      echo "Kept these files, because you changed them after installing:"
-    fi
-    printf '%sTo delete them too, run uninstall again with --force.\n' "$kept"
-    return
   fi
 
   for line in $IGNORES; do

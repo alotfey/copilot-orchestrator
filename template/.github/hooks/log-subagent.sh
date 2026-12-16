@@ -3,7 +3,7 @@
 # Usage (called by the hook): log-subagent.sh start|stop   (event JSON arrives on stdin)
 # Only the name is kept: stop events carry the agent's full response, which can be long or private.
 event="${1:-event}"
-agent="$(grep -oE '"agentName" *: *"[^"\\]*"' | head -n 1 | cut -d '"' -f 4)"
+agent="$(tr '\n\r\t' '   ' | grep -oE '"agentName" *: *"[^"\\]*"' | head -n 1 | cut -d '"' -f 4)"
 mkdir -p .github
 printf '%s %-5s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$event" "${agent:-unknown}" >> .github/agent-runs.log
 exit 0

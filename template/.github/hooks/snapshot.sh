@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Tells the agents' changes apart from the user's uncommitted work, even inside one file.
+# Shows what changed since an earlier point, without work that was already uncommitted then.
+# It can't tell who made a change: edits the user makes after the snapshot show up too.
 #   snapshot.sh               print an ID for the project's current state
 #   snapshot.sh <id> [args]   git diff from that ID to now (args: --stat, -- path)
 # Covers staged, unstaged and new files. Uses a temporary index, so nothing gets staged or changed.

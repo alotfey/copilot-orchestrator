@@ -35,7 +35,7 @@ curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/main/i
 To pin a version, use its tag in both places:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/v1.2.0/install.sh | bash -s -- --ref v1.2.0 /path/to/project
+curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/v1.2.1/install.sh | bash -s -- --ref v1.2.1 /path/to/project
 ```
 
 Then fill in `.github/copilot-instructions.md` in your project with your real build, test and lint commands. This saves credits on every run, because the agents stop searching for them.
@@ -117,26 +117,24 @@ Or without a clone:
 curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/main/uninstall.sh | bash -s -- /path/to/project
 ```
 
-This removes the agents, the hooks and the `.gitignore` lines the installer added. It keeps:
+This removes the agents, the hooks and the `.gitignore` lines the installer added. It keeps `copilot-instructions.md`; add `--all` to delete that too, even if you wrote it yourself.
 
-- agent and hook files you changed after installing. Add `--force` to delete them
-- `copilot-instructions.md`. Add `--all` to delete it, even if you wrote it yourself
-
-If you installed before v1.2.0, uninstall keeps all the agent and hook files until you add `--force`, because older versions didn't record what you changed.
+If you changed an agent or hook file after installing, uninstall lists it and removes nothing, because the files depend on each other. Copy what you want to keep, then add `--force`. Installs from before v1.2.0 always need `--force`, because older versions didn't record what you changed.
 
 If the log or plan file exists, it stays, along with its `.gitignore` line.
 
 ## Troubleshooting
 
+- **An install stopped half way:** fix the problem it names and run it again.
 - **Model not found:** type `/model`, copy the exact name, and put it on the `model` or `models` line of the files in `.github/agents/`.
-- **The implementer won't start:** it uses `modelPolicy: "required"`, so Copilot refuses to run it if none of its models is available, instead of quietly coding on Opus. The models are `claude-sonnet-5.5`, then `gemini-4-hydrogen` as a fallback. The fallback's ID is inferred from GitHub's model list and has not been tested, so compare it with `/model`.
+- **The implementer won't start:** it uses `modelPolicy: "required"`, so Copilot refuses to run it if none of its models is available, instead of quietly coding on Opus. The models are `claude-sonnet-5.5`, then `gemini-4-hydrogen` as a fallback. Both names are in GitHub's [CLI reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference), but your plan may not include them, so compare them with `/model`.
 - **Changes to an agent file have no effect:** restart Copilot. It only loads agents at start.
 - **`modelPolicy` or `reasoningEffort` is rejected:** run `copilot update` first. If that doesn't help, try the spelling `model-policy`.
 - **Sonnet keeps making mistakes:** raise `reasoningEffort` in `implementer.agent.md` from `medium` to `high`. It costs more credits.
 
 ### Your uncommitted work
 
-Before the agents change anything, `.github/hooks/snapshot.sh` records the state of your project, so Opus reviews only what the agents changed, even in files you were already editing. It doesn't stage or change your files. It needs a git repo, and it stores a copy of new files that aren't ignored inside `.git` until git cleans up, so keep secrets in `.gitignore`.
+Before the agents change anything, `.github/hooks/snapshot.sh` records the state of your project, so Opus reviews only what changed after that, even in files you were already editing. Anything you edit while the agents are working shows up in the review too, because git can't tell who made a change. The script doesn't stage or change your files. It needs a git repo, and it stores a copy of new files that aren't ignored inside `.git` until git cleans up, so keep secrets in `.gitignore`.
 
 The agents are told to leave your edits alone. That is an instruction, not a guarantee, so commit first if the work matters.
 

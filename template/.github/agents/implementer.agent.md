@@ -32,7 +32,7 @@ Goal: give the planner everything it needs in a short brief, so it does not have
 1. Find the files, functions and tests related to the request.
 2. Use the build, test and lint commands from `.github/copilot-instructions.md`. Only search for them (package.json, Makefile, pyproject, CI config, README) if that file doesn't list them.
 3. Note conventions the change must follow (naming, error handling, patterns used nearby).
-4. Run `.github/hooks/snapshot.sh`. It prints an ID for the project as it is now, including the user's uncommitted work.
+4. Run `.github/hooks/snapshot.sh`. It prints an ID for the project as it is now, including the user's uncommitted work. Skip this if you were told the request is read-only.
 5. Do NOT edit anything.
 6. Reply with this brief, max ~60 lines:
 
@@ -44,7 +44,7 @@ How they connect: <2–5 lines>
 Existing tests: <paths, or "none found">
 Commands: build=<…> test=<…> lint=<…> (write "unknown" if not found)
 Conventions: <bullets>
-Snapshot: <the ID, or "none" and why, for example not a git repo>
+Snapshot: <the ID, or "none" and why: read-only request, not a git repo, or the error>
 Risks / unknowns: <anything surprising, ambiguous, or easy to break>
 Confidence: high | medium | low (and why, if not high)
 
@@ -77,7 +77,7 @@ Facts only. If you are not sure, say so; never invent file names or behaviour.
 # CHECK MODE (show diffs or run checks, never edit)
 
 1. Run only the commands you were asked for (diff, build, lint, tests). Do not fix anything you find.
-2. For diffs, use `.github/hooks/snapshot.sh <ID>` with the ID you were given. Add `--stat` for a file list or `-- <file>` for one file. Don't use plain `git diff`: it leaves out new files and mixes in the user's own edits.
+2. For diffs, use `.github/hooks/snapshot.sh <ID>` with the ID you were given. Add `--stat` for a file list or `-- <file>` for one file. Don't use plain `git diff`: it leaves out new files and mixes in the user's earlier edits.
 3. Paste diffs exactly as git prints them, never summarized. If they run past ~150 lines, stop at the end of a hunk and list the files or hunks you left out, so the planner can ask for them.
 4. No snapshot ID, or the script fails? Say so and paste the changed functions instead.
 5. Report (see Report format), with the diffs after it.

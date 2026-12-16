@@ -74,6 +74,8 @@ main() {
     [ ! -e "$target/$f" ] || { [ -f "$target/$f" ] && [ -w "$target/$f" ]; } || die "not a writable file: $target/$f"
   done
 
+  [ ! -d "$target/$OLD_AGENT" ] || die "$OLD_AGENT is a folder. Move it first."
+
   while [ -L "$script" ]; do
     link="$(readlink "$script")"
     case "$link" in /*) script="$link" ;; *) script="$(dirname "$script")/$link" ;; esac
@@ -126,15 +128,16 @@ main() {
   fi
 
   mkdir -p "$target/.github/agents" "$target/.github/hooks"
-  for f in $FILES; do
-    cp "$src/$f" "$target/$f"
-  done
-  chmod +x "$target/.github/hooks/log-subagent.sh" "$target/.github/hooks/snapshot.sh"
+  # Written before the files, so a failed install can still be uninstalled.
   owned="$(grep -xF "$IGNORES" "$target/$MARKER" 2>/dev/null || true)"
   {
     if [ -n "$owned" ]; then echo "$owned"; fi
-    for f in $FILES; do fingerprint "$target" "$f"; done
+    for f in $FILES; do fingerprint "$src" "$f"; done
   } > "$target/$MARKER"
+  for f in $FILES; do
+    cp "$src/$f" "$target/$f" || die "the install did not finish. Fix the problem above and run it again."
+  done
+  chmod +x "$target/.github/hooks/log-subagent.sh" "$target/.github/hooks/snapshot.sh"
   rm -f "${target:?}/${OLD_AGENT:?}"
 
   if [ -e "$target/$INSTRUCTIONS" ] || [ -L "$target/$INSTRUCTIONS" ]; then

@@ -1,10 +1,21 @@
 # Changelog
 
+## v1.2.1 - 2026-12-15
+
+- `uninstall.sh` removes nothing if you changed an agent or hook file, unless you use `--force`. In v1.2.0 it deleted the other files, which could leave a hook calling a missing script
+- A failed install can be uninstalled or run again. In v1.2.0 uninstall refused to clean it up
+- `install.sh` stops before changing anything if `orchestrator.agent.md` is a folder
+- The hand-off log reads agent names from JSON that is split across lines
+- Read-only requests no longer take a snapshot
+- Both orchestrators now say what to do with `DONE_WITH_WARNINGS`, and antigravity with `FAILED`
+- The template check rejects empty, nested and non-text model lists, and wrong hook settings
+- README: snapshots can't tell who made a change, and the fallback model name is in GitHub's CLI reference
+
 ## v1.2.0 - 2026-12-15
 
 Agents
 
-- Reviews show only what the agents changed, even in files you were already editing. The new `.github/hooks/snapshot.sh` records the project before they start
+- Reviews show only what changed since the agents started, even in files you were already editing. The new `.github/hooks/snapshot.sh` records the project before they start
 - `orchestrator-antigravity` reviews every high-risk file: login, payments, migrations, dependencies, configuration, deletions, public APIs and private data
 - Both modes answer questions, reviews and plan requests without changing files
 - The implementer no longer appears in the `/agent` list
