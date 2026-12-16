@@ -1,5 +1,23 @@
 # Changelog
 
+## v1.1.0 - 2026-12-15
+
+Agents
+
+- The implementer has a new CHECK MODE that shows diffs word for word and runs checks without editing. Before, its short report format could turn a diff into a summary
+- Reviews now cover new files, which plain `git diff` leaves out
+- The agents note your uncommitted changes, leave them alone and keep them out of the review
+- `orchestrator-antigravity` skips the plan file for tiny edits, which saves a subagent call
+- The implementer's tag no longer says "Sonnet", since a fallback model may be running
+
+Scripts
+
+- `install.sh --ref <tag>` installs a specific version with `curl | bash`
+- `agent-runs.log` records only the time, event and agent name. Before, it also stored each subagent's full response
+- `uninstall.sh` keeps trailing blank lines in `.gitignore` and handles Windows line endings
+- The installer accepts `Yes` in any case and works through a symlink; both scripts accept `--`
+- CI checks the hook JSON and the agent frontmatter
+
 ## v1.0.1 - 2026-12-15
 
 - Fixed the piped install failing with "template file missing" on Linux when run with `| /bin/bash`

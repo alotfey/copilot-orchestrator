@@ -4,7 +4,7 @@ Two-model orchestration for GitHub Copilot CLI. Claude Opus 5.5 plans and review
 
 | Agent | Tag | What it does | Estimated savings vs Opus 5.5 alone |
 |---|---|---|---|
-| `orchestrator-antigravity` | 🟣 | Opus writes one plan, Sonnet executes all of it, Opus reviews at the end or when something breaks | ~30-40% |
+| `orchestrator-antigravity` | 🟣 | Opus writes one plan, Sonnet executes all of it, Opus reviews at the end or when something breaks. Tiny edits skip the plan | ~30-40% |
 | `orchestrator-careful` | 🔴 | Opus splits the work into small tasks and reviews every one | ~20-30% |
 | `implementer` | 🟢 | The shared Sonnet worker. The orchestrators call it; you don't pick it yourself | |
 
@@ -30,6 +30,12 @@ Or in one line, without cloning:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/main/install.sh | bash -s -- /path/to/project
+```
+
+To pin a version, use its tag in both places:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/v1.1.0/install.sh | bash -s -- --ref v1.1.0 /path/to/project
 ```
 
 Then fill in `.github/copilot-instructions.md` in your project with your real build, test and lint commands. This saves credits on every run, because the agents stop searching for them.
@@ -81,7 +87,7 @@ copilot --agent orchestrator-careful
 
 - `/usage` shows tokens and credits per model. Most tokens should be on Sonnet.
 - `/subagents` shows which model each agent will use.
-- `.github/agent-runs.log` has one line per hand-off, including the event data Copilot sends to the hook. It stays out of git.
+- `.github/agent-runs.log` has one line per hand-off: time, start or stop, and the agent's name. It stays out of git.
 - `/limits set max-ai-credits 200` is an optional cap on credits per response.
 
 The colored tags only show which agent is talking. `/usage` is the proof.
@@ -102,6 +108,12 @@ This updates the agents and hooks and keeps your `copilot-instructions.md`. It l
 ./uninstall.sh /path/to/project
 ```
 
+Or without a clone:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/main/uninstall.sh | bash -s -- /path/to/project
+```
+
 This removes the agents, the hooks and the `.gitignore` lines the installer added. It keeps `copilot-instructions.md`; add `--all` to delete that too, even if you wrote it yourself. If the log or plan file exists, it stays, along with its `.gitignore` line.
 
 ## Troubleshooting
@@ -112,11 +124,13 @@ This removes the agents, the hooks and the `.gitignore` lines the installer adde
 - **`modelPolicy` or `reasoningEffort` is rejected:** run `copilot update` first. If that doesn't help, try the spelling `model-policy`.
 - **Sonnet keeps making mistakes:** raise `reasoningEffort` in `implementer.agent.md` from `medium` to `high`. It costs more credits.
 
+If you have uncommitted changes when you start, the agents are told to leave them alone and keep them out of the review. That is an instruction, not a guarantee, so commit first if the work matters.
+
 An update replaces any edits you make to the agent files, after asking.
 
 ## Development
 
-`tests/test.sh` tests both scripts in a temp folder. CI runs it on macOS and Ubuntu, along with shellcheck.
+`tests/test.sh` tests both scripts in a temp folder. `ruby tests/check-template.rb` checks the hook JSON and the agent frontmatter. CI runs the tests on macOS and Ubuntu, along with shellcheck.
 
 ## References
 

@@ -24,10 +24,13 @@ diff -r -x .copilot-orchestrator "$repo/template/.github" "$gh"
 grep -q "Next steps" "$work/out" || fail "no next steps"
 ok "fresh install"
 
-echo '{"a": 1}' | (cd "$p" && ./.github/hooks/log-subagent.sh start)
-grep -q 'start {"a": 1}' "$gh/agent-runs.log" || fail "hook did not log"
+# The response quotes another agentName; only the real one may be logged.
+printf '{"sessionId":"s",\r\n"agentName": "implementer","response":"\\"agentName\\":\\"fake\\" private text"}' > "$work/event"
+(cd "$p" && ./.github/hooks/log-subagent.sh stop < "$work/event" && echo '{}' | ./.github/hooks/log-subagent.sh start)
+[ "$(cut -d ' ' -f 3- "$gh/agent-runs.log")" = "stop  implementer
+start unknown" ] || fail "wrong log: $(cat "$gh/agent-runs.log")"
 rm "${gh:?}/agent-runs.log"
-ok "hook writes the log"
+ok "hook logs the agent name and nothing else"
 
 echo mine > "$gh/copilot-instructions.md"
 cp "$p/.gitignore" "$work/ignore"
@@ -43,7 +46,7 @@ grep -qx old "$gh/agents/implementer.agent.md" || fail "replaced without consent
 [ -e "$gh/agents/orchestrator.agent.md" ] || fail "deleted without consent"
 ok "answering no changes nothing"
 
-echo y | install "$p" > /dev/null
+echo Yes | install "$p" > /dev/null
 cmp "$repo/template/.github/agents/implementer.agent.md" "$gh/agents/implementer.agent.md"
 [ ! -e "$gh/agents/orchestrator.agent.md" ] || fail "old agent still there"
 echo old > "$gh/hooks/subagent-log.json"
@@ -78,7 +81,31 @@ uninstall --all "$p" > /dev/null
 [ ! -e "$p/.github" ] || fail "--all left files"
 ok "existing .gitignore is merged and restored, --all removes everything"
 
+p="$work/crlf"
+mkdir "$p"
+printf 'node_modules\r\n\r\n\r\n' > "$p/.gitignore"
+cp "$p/.gitignore" "$work/ignore"
+chmod 640 "$p/.gitignore"
+install "$p" > /dev/null
+awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }' "$p/.gitignore" > "$work/crlf-ignore" # as an editor would
+cat "$work/crlf-ignore" > "$p/.gitignore"
+uninstall "$p" > /dev/null
+cmp "$work/ignore" "$p/.gitignore"
+case "$(ls -l "$p/.gitignore")" in -rw-r-----*) ;; *) fail "uninstall changed .gitignore permissions" ;; esac
+ok "uninstall restores a CRLF .gitignore with trailing blank lines"
+
+mkdir "$work/-dash" "$work/linked"
+(cd "$work" && install -- -dash > /dev/null && uninstall --all -- -dash > /dev/null)
+refute install -- "$p" "$p"
+ln -s "$repo/install.sh" "$work/link.sh"
+"$BASH" "$work/link.sh" "$work/linked" > "$work/out"
+if grep -q Downloading "$work/out"; then fail "symlinked installer ignored its own clone"; fi
+ok "-- and symlinks work"
+
 refute install "$work/missing"
+refute install --ref
+refute install --ref v1.0.0 "$p"
+refute uninstall -- "$p" "$p"
 refute install --nope "$p"
 refute install "$repo"
 ok "bad arguments are rejected"
@@ -89,12 +116,16 @@ cp -R "$repo/template" "$work/copilot-orchestrator-main/"
 tar -czf "$work/repo.tgz" -C "$work" copilot-orchestrator-main
 cat > "$work/bin/curl" <<FAKE
 #!/bin/sh
+echo "\$*" > "$work/curl-args"
 while [ "\$1" != -o ]; do shift; done
 cp "$work/repo.tgz" "\$2"
 FAKE
 chmod +x "$work/bin/curl"
 (cd "$work" && PATH="$work/bin:$PATH" "$BASH" -s -- "$work/piped" < "$repo/install.sh" > /dev/null)
 diff -r -x .copilot-orchestrator "$repo/template/.github" "$work/piped/.github"
-ok "curl | bash install"
+grep -q '/archive/main\.tar\.gz ' "$work/curl-args" || fail "did not download main"
+(cd "$work" && PATH="$work/bin:$PATH" "$BASH" -s -- --ref v9.9.9 "$work/piped" < "$repo/install.sh" > /dev/null)
+grep -q '/archive/v9\.9\.9\.tar\.gz ' "$work/curl-args" || fail "--ref was ignored"
+ok "curl | bash install, with and without --ref"
 
 echo "All tests passed (bash $BASH_VERSION)"

@@ -27,13 +27,13 @@ Start EVERY message with this exact tag on its own line:
 4. Break the work into SMALL tasks (one file, one function or one fix each), ordered so each can be checked on its own. Show a short numbered plan and mark the risky tasks.
 5. For each task:
    - Write: 🔴 → 🟢 Handing task N to implementer.
-   - Call the `implementer` in TASK MODE with: exact file path and function, what to change and why, edge cases to handle, and the check to run.
+   - Call the `implementer` in TASK MODE with: exact file path and function, what to change and why, edge cases to handle, the check to run, and "include the diff".
 6. When the report comes back, write 🟢 → 🔴 Feedback: <STATUS>, then REVIEW:
-   - Read the diff of the changed files (ask for `git diff <file>` in the task if useful), not whole files. Check: matches the task, edge cases handled, nothing nearby broken, follows conventions.
+   - Read the diff in the report, not whole files. If it is missing, cut short or summarized, get the rest in CHECK MODE before you decide. Changes listed under "Uncommitted changes" in the brief are the user's own: don't review them and never have them undone. Check: matches the task, edge cases handled, nothing nearby broken, follows conventions.
    - DONE and review passes → next task.
    - Review finds a problem, or FAILED → find the real cause (the implementer's guess is only a hint) and send a corrected task that quotes the key error line, explains the cause in one sentence, and says exactly what to change. Write 🔴 → 🟢 Sending fix for task N (attempt X of 3).
    - BLOCKED → answer its question or split the task smaller.
-7. Final check: call the `implementer` in TASK MODE to run the full build, lint and test suite. Review the result. Fix anything that fails the same way as step 6.
+7. Final check: call the `implementer` in CHECK MODE to run the full build, lint and test suite and `git status --short`. Review the result, and check that no file outside your tasks changed. Fix anything that fails the same way as step 6.
 8. Give the user a short summary: what changed, which files, risks you checked, and anything to test by hand.
 
 # Limits

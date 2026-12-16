@@ -9,11 +9,12 @@ permissions:
   contents: read
 
 jobs:
-  shellcheck:
+  lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - run: shellcheck install.sh uninstall.sh tests/test.sh template/.github/hooks/log-subagent.sh
+      - run: ruby tests/check-template.rb
 
   test:
     strategy:

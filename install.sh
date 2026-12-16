@@ -16,12 +16,13 @@ IGNORES=".github/agent-runs.log
 
 usage() {
   cat <<USAGE
-Usage: install.sh [--force] [project-path]
+Usage: install.sh [--force] [--ref <tag-or-branch>] [project-path]
 
 Installs or updates the agents in project-path (default: current directory).
 An existing $INSTRUCTIONS is never overwritten.
 
-  --force   replace changed agent and hook files without asking
+  --force       replace changed agent and hook files without asking
+  --ref <name>  version to download when piped from curl (default: main)
 USAGE
 }
 
@@ -33,32 +34,48 @@ trap cleanup EXIT
 
 # Everything runs from main so a partly downloaded script does nothing.
 main() {
-  local force=0 target="" remote=0 script="${BASH_SOURCE[0]:-}" root src f line answer changes=""
+  local force=0 ref="" target="" remote=0 script="${BASH_SOURCE[0]:-}" link root src f line answer changes=""
 
   while [ $# -gt 0 ]; do
     case "$1" in
       --force) force=1 ;;
+      --ref)
+        ref="${2:-}"
+        case "$ref" in ""|-*|*..*|*[!A-Za-z0-9._/-]*) die "--ref needs a tag or branch name" ;; esac
+        shift ;;
+      --) shift; break ;;
       -h|--help) usage; exit 0 ;;
       -*) usage >&2; die "unknown option: $1" ;;
       *) [ -z "$target" ] || die "give only one project path"; target="$1" ;;
     esac
     shift
   done
+  if [ $# -gt 0 ]; then
+    [ $# -eq 1 ] && [ -z "$target" ] || die "give only one project path"
+    target="$1"
+  fi
 
   target="${target:-.}"
   [ -d "$target" ] || die "project folder not found: $target"
-  target="$(cd "$target" && pwd -P)"
+  target="$(cd -- "$target" && pwd -P)"
+
+  while [ -L "$script" ]; do
+    link="$(readlink "$script")"
+    case "$link" in /*) script="$link" ;; *) script="$(dirname "$script")/$link" ;; esac
+  done
 
   # When piped, some bash versions report bash's own path here, so look for the template too.
   if [ -f "$script" ] && [ -d "$(dirname "$script")/template/.github" ]; then
+    [ -z "$ref" ] || die "--ref only works when piped from curl. In a clone, run: git checkout $ref"
     root="$(cd "$(dirname "$script")" && pwd -P)"
     [ "$target" != "$root" ] || die "that is the installer's own folder. Pass your project's path: ./install.sh /path/to/project"
   else
     remote=1
     tmp="$(mktemp -d)"
     root="$tmp"
-    echo "Downloading $REPO..."
-    curl -fsSL "https://github.com/$REPO/archive/refs/heads/main.tar.gz" -o "$tmp/repo.tgz" || die "download failed"
+    ref="${ref:-main}"
+    echo "Downloading $REPO ($ref)..."
+    curl -fsSL "https://github.com/$REPO/archive/$ref.tar.gz" -o "$tmp/repo.tgz" || die "could not download $ref"
     tar -xzf "$tmp/repo.tgz" -C "$tmp" --strip-components=1
   fi
   src="$root/template"
@@ -88,7 +105,7 @@ main() {
       read -r answer || true
     fi
     case "$answer" in
-      y|Y|yes|YES) ;;
+      [yY]|[yY][eE][sS]) ;;
       *) echo; die "nothing was changed. Use --force to replace without asking." ;;
     esac
   fi
