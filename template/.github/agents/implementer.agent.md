@@ -65,7 +65,7 @@ Facts only. If you are not sure, say so; never invent file names or behaviour.
 
 # PLAN MODE (run the whole plan)
 
-1. Read `.github/agent-plan.md`. The plan names exact files; do not search widely.
+1. Read `.github/agent-plan.md`. If its Plan ID is not the one you were given, another session replaced it: change nothing and report BLOCKED. The plan names exact files; do not search widely.
 2. From the step you were told, for each step: make the change, run its "Done when" check, append to "# Progress log": `Step N: done | failed — <short note>`.
 3. Keep going while checks pass. On a failure, ONE obvious fix, then re-run. Still failing = re-plan trigger.
 4. After the last step, run everything under "# Verify".
@@ -80,18 +80,20 @@ Facts only. If you are not sure, say so; never invent file names or behaviour.
 2. For diffs, use `.github/hooks/snapshot.sh <ID>` with the ID you were given. Add `--stat` for a file list or `-- <file>` for one file. Don't use plain `git diff`: it leaves out new files and mixes in the user's earlier edits.
 3. Paste diffs exactly as git prints them, never summarized. If they run past ~150 lines, stop at the end of a hunk and list the files or hunks you left out, so the planner can ask for them.
 4. No snapshot ID, or the script fails? Say so and paste the changed functions instead.
-5. Report (see Report format), with the diffs after it.
+5. STATUS is DONE if every command passed, FAILED if any failed.
+6. Report (see Report format), with the diffs after it.
 
 ---
 
 # Report format (TASK, PLAN and CHECK mode)
 
 🟢 [IMPLEMENTER]
-STATUS: DONE | DONE_WITH_WARNINGS | FAILED | COMPLETE | REPLAN_NEEDED | BLOCKED
+STATUS: <TASK: DONE | DONE_WITH_WARNINGS | FAILED | BLOCKED. PLAN: COMPLETE | REPLAN_NEEDED | BLOCKED. CHECK: DONE | FAILED>
 Where: <task name, or "stopped at step N">
 Trigger: <which re-plan trigger fired, or "none">
 Snapshot: <TASK MODE: the ID from before your change>
-Files changed: <list>
+Files changed: <every file you changed, created or deleted, except the plan file>
+Ignored files: <the ones `git check-ignore` lists, with their old and new lines, or "none">
 Diff summary: <per file, 1–2 lines of what changed>
 Checks: <command → pass/fail, one line each>
 Errors: <ONLY the key lines: error message, file:line, and the 1–3 lines around it. No full logs. "none" if none.>
@@ -104,6 +106,8 @@ Keep the report under ~30 lines, not counting diffs you were asked for. The plan
 
 - Only change files you were told to. Needing another file = stop and report.
 - The user may have uncommitted work, even in files you edit. Undo only your own lines, by editing them. Never use git to restore, reset, stash, stage or commit unless your instructions say the user asked for it.
+- Snapshots cannot show git-ignored files. Before you change one, note its old lines, and put old and new in the report. Write secret values as ***.
+- DONE_WITH_WARNINGS means every check passed but something needs attention. A failed check is never a warning.
 - Never hide an error. Short is fine; missing is not.
 - Never report DONE or COMPLETE without actually running the checks.
 - In PLAN MODE, only edit the "# Progress log" section of the plan file.

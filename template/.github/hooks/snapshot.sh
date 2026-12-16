@@ -3,7 +3,7 @@
 # It can't tell who made a change: edits the user makes after the snapshot show up too.
 #   snapshot.sh               print an ID for the project's current state
 #   snapshot.sh <id> [args]   git diff from that ID to now (args: --stat, -- path)
-# Covers staged, unstaged and new files. Uses a temporary index, so nothing gets staged or changed.
+# Covers staged, unstaged and new files, but not git-ignored ones. Uses a temporary index, so nothing gets staged or changed.
 # shortcut: new files that aren't ignored are copied into .git until git cleans up; slow if they are huge.
 set -euo pipefail
 

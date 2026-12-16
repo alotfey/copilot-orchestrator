@@ -1,5 +1,20 @@
 # Changelog
 
+## v1.2.2 - 2026-12-15
+
+Scripts
+
+- A failed install changes nothing. Before, it could leave a cut-off `copilot-instructions.md` that the next install accepted, report edits you didn't make, or let uninstall delete a file that was already there
+- `uninstall.sh` checks permissions first. Before, a read-only folder could stop it half way
+- The template check rejects duplicate tools that hide a missing one, and unknown hook versions
+
+Agents
+
+- Each request keeps its first snapshot for the final review, so a failed first attempt can't drop out of it
+- Changes to git-ignored files are reported and reviewed separately, because snapshots can't show them
+- Each plan has an ID that the implementer checks, and antigravity asks before replacing a plan it didn't write
+- Every status has a clear next step, and a failed check never counts as a warning
+
 ## v1.2.1 - 2026-12-15
 
 - `uninstall.sh` removes nothing if you changed an agent or hook file, unless you use `--force`. In v1.2.0 it deleted the other files, which could leave a hook calling a missing script

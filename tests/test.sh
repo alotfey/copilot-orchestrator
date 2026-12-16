@@ -158,30 +158,54 @@ refute uninstall --force "$work/ln3"
 [ -e "$work/moved/agents/implementer.agent.md" ] || fail "uninstall deleted files outside the project"
 ok "symlinks and read-only folders stop before any change"
 
-# A copy that fails half way, with a fake cp.
-mkdir "$work/badbin" "$work/half" "$work/half2" "$work/half3"
+# Copies that fail after writing part of a file, with a fake cp.
+mkdir "$work/badbin" "$work/mine"
 cat > "$work/badbin/cp" <<'FAKE'
 #!/bin/sh
-case "$2" in *implementer*) exit 1 ;; esac
+case "$2" in *"$FAIL_ON") head -c 16 "$1" > "$2"; exit 1 ;; esac
 exec /bin/cp "$@"
 FAKE
 chmod +x "$work/badbin/cp"
-bad_install() { PATH="$work/badbin:$PATH" "$BASH" "$repo/install.sh" "$@"; }
-refute bad_install "$work/half"
-uninstall --all "$work/half" > /dev/null
-[ -z "$(ls -A "$work/half")" ] || fail "could not clean up a failed install"
-refute bad_install "$work/half2"
-install "$work/half2" > /dev/null
-diff -r -x .copilot-orchestrator "$repo/template/.github" "$work/half2/.github"
-install "$work/half3" > /dev/null
-echo old > "$work/half3/.github/agents/implementer.agent.md"
-refute bad_install --force "$work/half3"
-install --force "$work/half3" > /dev/null
-for p in half2 half3; do
-  uninstall --all "$work/$p" > /dev/null
-  [ -z "$(ls -A "$work/$p")" ] || fail "re-running did not repair $p"
+bad_install() { PATH="$work/badbin:$PATH" FAIL_ON="$bad" "$BASH" "$repo/install.sh" --force "$@"; }
+mkdir -p "$work/mine/.github/agents"
+cp "$repo/template/.github/agents/implementer.agent.md" "$work/mine/.github/agents/"
+printf 'node_modules' > "$work/mine/.gitignore"
+mkdir "$work/older"
+install "$work/older" > /dev/null
+echo old > "$work/older/.github/agents/orchestrator-careful.agent.md"
+echo old > "$work/older/.github/agents/orchestrator.agent.md"
+for bad in orchestrator-antigravity.agent.md implementer.agent.md copilot-instructions.md; do
+  mkdir "$work/fresh"
+  refute bad_install "$work/fresh"
+  [ -z "$(ls -A "$work/fresh")" ] || fail "failed install left files ($bad)"
+  install "$work/fresh" > /dev/null
+  diff -r -x .copilot-orchestrator "$repo/template/.github" "$work/fresh/.github"
+  rm -rf "${work:?}/fresh"
+  for p in mine older; do
+    if [ "$p $bad" = "older copilot-instructions.md" ]; then continue; fi # already there, so never copied
+    rm -rf "${work:?}/before"
+    cp -R "$work/$p" "$work/before"
+    refute bad_install "$work/$p"
+    diff -r "$work/before" "$work/$p" || fail "failed install changed the project ($p, $bad)"
+  done
 done
-ok "a failed install can be re-run or uninstalled"
+refute uninstall "$work/mine" # never installed, so there is nothing to remove
+[ -e "$work/mine/.github/agents/implementer.agent.md" ] || fail "uninstall deleted a file that was there first"
+ok "a failed install changes nothing"
+
+p="$work/locked"
+mkdir "$p"
+echo node_modules > "$p/.gitignore"
+install "$p" > /dev/null
+rm -rf "${work:?}/before"
+cp -R "$p" "$work/before"
+for f in .github .github/agents .github/hooks .gitignore; do
+  chmod u-w "$p/$f"
+  refute uninstall --force --all "$p"
+  chmod u+w "$p/$f"
+  diff -r "$work/before" "$p" || fail "uninstall stopped half way ($f read-only)"
+done
+ok "uninstall removes nothing if something is read-only"
 
 p="$work/snap"
 snap="$repo/template/.github/hooks/snapshot.sh"

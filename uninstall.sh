@@ -59,6 +59,14 @@ main() {
     [ ! -L "$f" ] || die "$f is a symbolic link, so uninstalling could change files outside the project. Nothing was removed."
   done
 
+  # Check everything first, so a problem stops us before anything is removed.
+  for f in . .github .github/agents .github/hooks .gitignore; do
+    [ ! -e "$f" ] || [ -w "$f" ] || die "not writable: $target/$f. Nothing was removed."
+  done
+  for f in $FILES $INSTRUCTIONS .gitignore; do
+    [ ! -d "$f" ] || die "$f is a folder. Nothing was removed."
+  done
+
   # Markers from before v1.2.0 have no fingerprints.
   grep -q '^\.github/agents/implementer\.agent\.md ' "$MARKER" || legacy=1
   for f in $FILES; do

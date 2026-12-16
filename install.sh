@@ -32,13 +32,22 @@ die() { echo "Error: $*" >&2; exit 1; }
 # One line per file, the same on macOS and Linux. The marker keeps these to spot later edits.
 fingerprint() { cksum < "$1/$2" | { read -r sum size _; echo "$2 $sum $size"; }; }
 
+target=""
 tmp=""
-cleanup() { if [ -n "$tmp" ]; then rm -rf "${tmp:?}"; fi; }
+stage=""
+cleanup() {
+  if [ -n "$tmp" ]; then rm -rf "${tmp:?}"; fi
+  if [ -n "$stage" ]; then
+    rm -rf "${stage:?}"
+    # After a failed first install these are empty. Otherwise rmdir leaves them alone.
+    rmdir "$target/.github/agents" "$target/.github/hooks" "$target/.github" 2>/dev/null || true
+  fi
+}
 trap cleanup EXIT
 
 # Everything runs from main so a partly downloaded script does nothing.
 main() {
-  local force=0 ref="" target="" remote=0 script="${BASH_SOURCE[0]:-}" link root src f line owned answer changes=""
+  local force=0 ref="" remote=0 script="${BASH_SOURCE[0]:-}" link root src f files line answer changes=""
 
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -127,35 +136,40 @@ main() {
     esac
   fi
 
+  # Build everything in a staging folder, then move it into place, so a failure changes nothing.
   mkdir -p "$target/.github/agents" "$target/.github/hooks"
-  # Written before the files, so a failed install can still be uninstalled.
-  owned="$(grep -xF "$IGNORES" "$target/$MARKER" 2>/dev/null || true)"
-  {
-    if [ -n "$owned" ]; then echo "$owned"; fi
-    for f in $FILES; do fingerprint "$src" "$f"; done
-  } > "$target/$MARKER"
-  for f in $FILES; do
-    cp "$src/$f" "$target/$f" || die "the install did not finish. Fix the problem above and run it again."
-  done
-  chmod +x "$target/.github/hooks/log-subagent.sh" "$target/.github/hooks/snapshot.sh"
-  rm -f "${target:?}/${OLD_AGENT:?}"
+  stage="$(mktemp -d "$target/.github/.copilot-orchestrator-XXXXXX")"
+  mkdir -p "$stage/.github/agents" "$stage/.github/hooks"
 
+  files="$FILES"
   if [ -e "$target/$INSTRUCTIONS" ] || [ -L "$target/$INSTRUCTIONS" ]; then
     echo "Kept your existing $INSTRUCTIONS"
   else
-    cp "$src/$INSTRUCTIONS" "$target/$INSTRUCTIONS"
+    files="$FILES $INSTRUCTIONS"
   fi
+  for f in $files; do
+    cp "$src/$f" "$stage/$f" || die "could not copy $f. Nothing was changed."
+  done
+  chmod +x "$stage/.github/hooks/log-subagent.sh" "$stage/.github/hooks/snapshot.sh"
 
+  # The marker holds the .gitignore lines we added and a fingerprint of each file, for uninstall.
+  grep -xF "$IGNORES" "$target/$MARKER" > "$stage/$MARKER" 2>/dev/null || true
+  for f in $FILES; do fingerprint "$stage" "$f" >> "$stage/$MARKER"; done
+  if [ -e "$target/.gitignore" ]; then cp -p "$target/.gitignore" "$stage/.gitignore"; fi
   for line in $IGNORES; do
-    if ! grep -qxF -e "$line" -e "$line"$'\r' "$target/.gitignore" 2>/dev/null; then
-      if [ -s "$target/.gitignore" ] && [ -n "$(tail -c 1 "$target/.gitignore")" ]; then
-        echo >> "$target/.gitignore"
+    if ! grep -qxF -e "$line" -e "$line"$'\r' "$stage/.gitignore" 2>/dev/null; then
+      if [ -s "$stage/.gitignore" ] && [ -n "$(tail -c 1 "$stage/.gitignore")" ]; then
+        echo >> "$stage/.gitignore"
       fi
-      echo "$line" >> "$target/.gitignore"
-      # The marker records which lines are ours, so uninstall leaves the user's own.
-      echo "$line" >> "$target/$MARKER"
+      echo "$line" >> "$stage/.gitignore"
+      echo "$line" >> "$stage/$MARKER"
     fi
   done
+
+  for f in $files "$MARKER" .gitignore; do
+    mv -f "$stage/$f" "$target/$f"
+  done
+  rm -f "${target:?}/${OLD_AGENT:?}"
 
   cat <<NEXT
 

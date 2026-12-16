@@ -25,12 +25,13 @@ def check_agent(path, name)
   return ["#{name}: no frontmatter"] unless data.is_a?(Hash)
 
   models = data.key?("models") ? data["models"] : [data["model"]]
+  tools = data["tools"]
   errors = []
   errors << "name must match the file name" unless data["name"] == name
   errors << "description missing" unless text?(data["description"])
   errors << "model must be text, or models a list of text" unless models.is_a?(Array) && models.any? && models.all? { |m| text?(m) }
   errors << "modelPolicy must be required" unless data["modelPolicy"] == "required"
-  errors << "wrong tools" unless data["tools"].is_a?(Array) && (data["tools"] | TOOLS[name]).size == TOOLS[name].size && data["tools"].size == TOOLS[name].size
+  errors << "wrong tools" unless tools.is_a?(Array) && tools.all?(String) && tools.sort == TOOLS[name].sort
   if name == "implementer"
     errors << "include-custom-instructions must be true" unless data["include-custom-instructions"] == true
     errors << "user-invocable must be false" unless data["user-invocable"] == false
@@ -47,7 +48,9 @@ def check(dir)
   %w[log-subagent.sh snapshot.sh].each do |script|
     errors << "#{script} missing or not executable" unless File.executable?("#{dir}/hooks/#{script}")
   end
-  hooks = JSON.parse(File.read("#{dir}/hooks/subagent-log.json"))["hooks"] || {}
+  config = JSON.parse(File.read("#{dir}/hooks/subagent-log.json"))
+  errors << "hook version must be 1" unless config["version"] == 1
+  hooks = config["hooks"] || {}
   { "subagentStart" => "start", "subagentStop" => "stop" }.each do |event, arg|
     expected = [{ "type" => "command", "bash" => "./.github/hooks/log-subagent.sh #{arg}", "timeoutSec" => 10 }]
     errors << "#{event} hook missing or wrong" unless hooks[event] == expected
@@ -84,11 +87,17 @@ careful = "agents/orchestrator-careful.agent.md"
   "number tool" => replace.(worker, /^tools: \["read"/, "tools: [1"),
   "no model" => replace.(careful, /^model: .*\n/, ""),
   "no modelPolicy" => replace.(careful, /^modelPolicy: .*\n/, ""),
+  "duplicate tool hides a missing one" => replace.(worker, /"execute"/, '"read"'),
+  "worker cannot run commands" => replace.(worker, /"execute", /, ""),
+  "planner cannot delegate" => replace.(careful, /"agent", /, ""),
+  "all tools" => replace.(careful, /^tools: .*/, 'tools: ["*"]'),
+  "no tools" => replace.(careful, /^tools: .*/, "tools: []"),
   "planner can edit" => replace.(careful, /^tools: \[/, 'tools: ["edit", '),
   "no custom instructions" => replace.(worker, /^include-custom-instructions: .*\n/, ""),
   "hook script deleted" => ->(dir) { FileUtils.rm("#{dir}/hooks/log-subagent.sh") },
   "hook script not executable" => ->(dir) { File.chmod(0o644, "#{dir}/hooks/snapshot.sh") },
   "hook event missing" => replace.("hooks/subagent-log.json", /subagentStop/, "other"),
+  "unknown hook version" => replace.("hooks/subagent-log.json", /"version": 1/, '"version": 999'),
   "wrong hook type" => replace.("hooks/subagent-log.json", /"command"/, '"prompt"'),
   "broken JSON" => replace.("hooks/subagent-log.json", /\A\{/, "")
 }.each do |name, break_it|

@@ -35,7 +35,7 @@ curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/main/i
 To pin a version, use its tag in both places:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/v1.2.1/install.sh | bash -s -- --ref v1.2.1 /path/to/project
+curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/v1.2.2/install.sh | bash -s -- --ref v1.2.2 /path/to/project
 ```
 
 Then fill in `.github/copilot-instructions.md` in your project with your real build, test and lint commands. This saves credits on every run, because the agents stop searching for them.
@@ -125,7 +125,7 @@ If the log or plan file exists, it stays, along with its `.gitignore` line.
 
 ## Troubleshooting
 
-- **An install stopped half way:** fix the problem it names and run it again.
+- **An install or uninstall failed:** fix the problem it names and run it again. New files are prepared in a temporary folder first, so a failed install leaves your project as it was.
 - **Model not found:** type `/model`, copy the exact name, and put it on the `model` or `models` line of the files in `.github/agents/`.
 - **The implementer won't start:** it uses `modelPolicy: "required"`, so Copilot refuses to run it if none of its models is available, instead of quietly coding on Opus. The models are `claude-sonnet-5.5`, then `gemini-4-hydrogen` as a fallback. Both names are in GitHub's [CLI reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference), but your plan may not include them, so compare them with `/model`.
 - **Changes to an agent file have no effect:** restart Copilot. It only loads agents at start.
@@ -134,9 +134,13 @@ If the log or plan file exists, it stays, along with its `.gitignore` line.
 
 ### Your uncommitted work
 
-Before the agents change anything, `.github/hooks/snapshot.sh` records the state of your project, so Opus reviews only what changed after that, even in files you were already editing. Anything you edit while the agents are working shows up in the review too, because git can't tell who made a change. The script doesn't stage or change your files. It needs a git repo, and it stores a copy of new files that aren't ignored inside `.git` until git cleans up, so keep secrets in `.gitignore`.
+Before the agents change anything, `.github/hooks/snapshot.sh` records the state of your project, so Opus reviews only what changed after that, even in files you were already editing. Anything you edit while the agents are working shows up in the review too, because git can't tell who made a change. The script doesn't stage or change your files. Files that git ignores don't show up, so the agents are told to report those changes separately, with secret values hidden. It needs a git repo, and it stores a copy of new files that aren't ignored inside `.git` until git cleans up, so keep secrets in `.gitignore`.
 
 The agents are told to leave your edits alone. That is an instruction, not a guarantee, so commit first if the work matters.
+
+### Two sessions at once
+
+Give each session its own [git worktree](https://git-scm.com/docs/git-worktree). Two sessions in one folder would edit the same files and share one plan file, `.github/agent-plan.md`. Antigravity mode is told to ask before replacing a plan it didn't write.
 
 ### Your edits to the agent files
 
