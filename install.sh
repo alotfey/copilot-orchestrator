@@ -7,7 +7,8 @@ FILES=".github/agents/orchestrator-antigravity.agent.md
 .github/agents/orchestrator-careful.agent.md
 .github/agents/implementer.agent.md
 .github/hooks/subagent-log.json
-.github/hooks/log-subagent.sh"
+.github/hooks/log-subagent.sh
+.github/hooks/snapshot.sh"
 INSTRUCTIONS=".github/copilot-instructions.md"
 OLD_AGENT=".github/agents/orchestrator.agent.md"
 MARKER=".github/.copilot-orchestrator"
@@ -28,13 +29,16 @@ USAGE
 
 die() { echo "Error: $*" >&2; exit 1; }
 
+# One line per file, the same on macOS and Linux. The marker keeps these to spot later edits.
+fingerprint() { cksum < "$1/$2" | { read -r sum size _; echo "$2 $sum $size"; }; }
+
 tmp=""
 cleanup() { if [ -n "$tmp" ]; then rm -rf "${tmp:?}"; fi; }
 trap cleanup EXIT
 
 # Everything runs from main so a partly downloaded script does nothing.
 main() {
-  local force=0 ref="" target="" remote=0 script="${BASH_SOURCE[0]:-}" link root src f line answer changes=""
+  local force=0 ref="" target="" remote=0 script="${BASH_SOURCE[0]:-}" link root src f line owned answer changes=""
 
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -59,6 +63,17 @@ main() {
   [ -d "$target" ] || die "project folder not found: $target"
   target="$(cd -- "$target" && pwd -P)"
 
+  # Check everything first, so a problem stops us before any file changes.
+  for f in .github .github/agents .github/hooks $FILES $MARKER .gitignore; do
+    [ ! -L "$target/$f" ] || die "$f is a symbolic link, so installing could change files outside the project. Replace it with a real file or folder."
+  done
+  for f in . .github .github/agents .github/hooks; do
+    [ ! -e "$target/$f" ] || { [ -d "$target/$f" ] && [ -w "$target/$f" ]; } || die "not a writable folder: $target/$f"
+  done
+  for f in $FILES $MARKER .gitignore; do
+    [ ! -e "$target/$f" ] || { [ -f "$target/$f" ] && [ -w "$target/$f" ]; } || die "not a writable file: $target/$f"
+  done
+
   while [ -L "$script" ]; do
     link="$(readlink "$script")"
     case "$link" in /*) script="$link" ;; *) script="$(dirname "$script")/$link" ;; esac
@@ -81,7 +96,7 @@ main() {
   src="$root/template"
 
   for f in $FILES $INSTRUCTIONS; do
-    [ -f "$src/$f" ] || die "template file missing: $f"
+    [ -f "$src/$f" ] || die "template file missing: $f. To install an older version, use the install.sh from that version too."
   done
 
   for f in $FILES; do
@@ -111,14 +126,18 @@ main() {
   fi
 
   mkdir -p "$target/.github/agents" "$target/.github/hooks"
-  touch "$target/$MARKER"
   for f in $FILES; do
     cp "$src/$f" "$target/$f"
   done
-  chmod +x "$target/.github/hooks/log-subagent.sh"
+  chmod +x "$target/.github/hooks/log-subagent.sh" "$target/.github/hooks/snapshot.sh"
+  owned="$(grep -xF "$IGNORES" "$target/$MARKER" 2>/dev/null || true)"
+  {
+    if [ -n "$owned" ]; then echo "$owned"; fi
+    for f in $FILES; do fingerprint "$target" "$f"; done
+  } > "$target/$MARKER"
   rm -f "${target:?}/${OLD_AGENT:?}"
 
-  if [ -e "$target/$INSTRUCTIONS" ]; then
+  if [ -e "$target/$INSTRUCTIONS" ] || [ -L "$target/$INSTRUCTIONS" ]; then
     echo "Kept your existing $INSTRUCTIONS"
   else
     cp "$src/$INSTRUCTIONS" "$target/$INSTRUCTIONS"

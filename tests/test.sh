@@ -100,7 +100,90 @@ refute install -- "$p" "$p"
 ln -s "$repo/install.sh" "$work/link.sh"
 "$BASH" "$work/link.sh" "$work/linked" > "$work/out"
 if grep -q Downloading "$work/out"; then fail "symlinked installer ignored its own clone"; fi
-ok "-- and symlinks work"
+ok "-- and symlinked installer work"
+
+p="$work/edited"
+mkdir "$p"
+install "$p" > /dev/null
+install --force "$p" > /dev/null # an update must not forget which .gitignore lines are ours
+echo "my tuning" >> "$p/.github/agents/implementer.agent.md"
+uninstall "$p" > "$work/out"
+[ "$(cd "$p" && find .github -type f | sort)" = ".github/.copilot-orchestrator
+.github/agents/implementer.agent.md
+.github/copilot-instructions.md" ] || fail "uninstall should keep only the edited agent"
+grep -q "you changed them" "$work/out" || fail "uninstall did not say what it kept"
+uninstall --force --all "$p" > /dev/null
+[ -z "$(ls -A "$p")" ] || fail "--force left files"
+ok "uninstall keeps edited agents unless --force"
+
+# Before v1.2.0 the marker had only .gitignore lines, and there was no snapshot.sh.
+p="$work/legacy"
+mkdir "$p"
+install "$p" > /dev/null
+grep '^[^ ]*$' "$p/.github/.copilot-orchestrator" > "$work/marker"
+cat "$work/marker" > "$p/.github/.copilot-orchestrator"
+echo mine > "$p/.github/hooks/snapshot.sh"
+uninstall "$p" > "$work/out"
+grep -q "older version" "$work/out" || fail "no message about the older version"
+[ -e "$p/.github/agents/implementer.agent.md" ] || fail "deleted files it could not check"
+cp -R "$p" "$work/legacy-update"
+uninstall --force --all "$p" > /dev/null
+[ "$(cd "$p" && find . -type f)" = ./.github/hooks/snapshot.sh ] || fail "legacy --force removed the wrong files"
+install --force "$work/legacy-update" > /dev/null
+uninstall --all "$work/legacy-update" > /dev/null
+[ -z "$(ls -A "$work/legacy-update")" ] || fail "legacy update left files"
+ok "installs from older versions update and uninstall"
+
+mkdir -p "$work/outside" "$work/ln1" "$work/ln2/.github/agents" "$work/ln3/.github" "$work/ro/.github/hooks" "$work/odd"
+ln -s "$work/outside" "$work/ln1/.github"
+echo shared > "$work/shared"
+ln -s "$work/shared" "$work/ln2/.github/agents/implementer.agent.md"
+chmod 555 "$work/ro/.github/hooks"
+echo file > "$work/odd/.github"
+for p in ln1 ln2 ro odd; do refute install --force "$work/$p"; done
+chmod 755 "$work/ro/.github/hooks"
+[ -z "$(ls -A "$work/outside")" ] || fail "wrote outside the project"
+grep -qx shared "$work/shared" || fail "wrote through a symlink"
+[ -z "$(find "$work/ro" -type f)" ] || fail "stopped half way"
+ln -s ../AGENTS.md "$work/ln3/.github/copilot-instructions.md" # never written to, so a link is fine
+install "$work/ln3" > /dev/null
+[ ! -e "$work/ln3/AGENTS.md" ] || fail "wrote through the instructions link"
+mv "$work/ln3/.github" "$work/moved"
+ln -s "$work/moved" "$work/ln3/.github"
+refute uninstall --force "$work/ln3"
+[ -e "$work/moved/agents/implementer.agent.md" ] || fail "uninstall deleted files outside the project"
+ok "symlinks and read-only folders stop before any change"
+
+p="$work/snap"
+snap="$repo/template/.github/hooks/snapshot.sh"
+mkdir -p "$p/sub"
+cd "$p"
+refute "$snap"
+git init -q
+refute "$snap" 1234567
+"$snap" > /dev/null # no commits and no index yet
+printf 'a\nb\nc\nd\ne\nf\ng\nh\n' > code
+echo gone > gone
+git add .
+git -c user.name=t -c user.email=t -c commit.gpgsign=false commit -qm first
+printf 'USER\nb\nc\nd\ne\nf\ng\nh\n' > code
+echo x > user-new
+echo x > "user staged"
+git add "user staged"
+index="$(cksum < .git/index)"
+id="$(cd sub && "$snap")"
+[ -z "$("$snap" "$id")" ] || fail "snapshot differs with no changes"
+printf 'USER\nb\nc\nd\ne\nf\ng\nAGENT\n' > code
+echo x > agent-new
+rm gone
+[ "$("$snap" "$id" --name-status)" = "A	agent-new
+M	code
+D	gone" ] || fail "snapshot lists the wrong files: $("$snap" "$id" --name-status)"
+[ "$("$snap" "$id" -- code | grep '^[-+][^-+]')" = "-h
++AGENT" ] || fail "snapshot mixed in the user's edit"
+[ "$index" = "$(cksum < .git/index)" ] || fail "snapshot changed the index"
+cd "$work"
+ok "snapshot shows only changes made after it"
 
 refute install "$work/missing"
 refute install --ref

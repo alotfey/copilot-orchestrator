@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.2.0 - 2026-12-15
+
+Agents
+
+- Reviews show only what the agents changed, even in files you were already editing. The new `.github/hooks/snapshot.sh` records the project before they start
+- `orchestrator-antigravity` reviews every high-risk file: login, payments, migrations, dependencies, configuration, deletions, public APIs and private data
+- Both modes answer questions, reviews and plan requests without changing files
+- The implementer no longer appears in the `/agent` list
+
+Scripts
+
+- `uninstall.sh` keeps agent and hook files you changed. Use `--force` to delete them
+- `install.sh` checks permissions and symbolic links before it changes anything. It now refuses to install through a symbolic link
+- The README states a minimum Copilot CLI version: 1.0.115
+- The template check covers tools, models and hooks, and tests itself
+
 ## v1.1.0 - 2026-12-15
 
 Agents

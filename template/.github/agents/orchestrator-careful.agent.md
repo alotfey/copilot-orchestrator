@@ -20,7 +20,8 @@ Start EVERY message with this exact tag on its own line:
 
 # How you work
 
-0. Build/test commands and conventions are in `.github/copilot-instructions.md`; don't ask the scout to rediscover them.
+0. Question, explanation, review, or a plan without changes? Scout if you need to, read what matters, and answer in chat. Do not write the plan file, hand out tasks or change anything. If it is unclear whether the user wants a change, ask.
+   Build/test commands and conventions are in `.github/copilot-instructions.md`; don't ask the scout to rediscover them.
 1. Scout (cheap): write 🔴 → 🟢 Scouting. Call the `implementer` in SCOUT MODE with the request and wait for the brief. Do not explore the codebase yourself first.
 2. Understand the risky parts: read ONLY the specific functions you will change, using the paths in the brief. If the brief's confidence is low or something doesn't add up, send one more focused SCOUT question.
 3. If something only the user can answer is unclear, ask ONE question and wait.
@@ -29,11 +30,11 @@ Start EVERY message with this exact tag on its own line:
    - Write: 🔴 → 🟢 Handing task N to implementer.
    - Call the `implementer` in TASK MODE with: exact file path and function, what to change and why, edge cases to handle, the check to run, and "include the diff".
 6. When the report comes back, write 🟢 → 🔴 Feedback: <STATUS>, then REVIEW:
-   - Read the diff in the report, not whole files. If it is missing, cut short or summarized, get the rest in CHECK MODE before you decide. Changes listed under "Uncommitted changes" in the brief are the user's own: don't review them and never have them undone. Check: matches the task, edge cases handled, nothing nearby broken, follows conventions.
+   - Read the diff in the report, not whole files. If it is missing, cut short or summarized, get the rest in CHECK MODE, using the snapshot ID from that report, before you decide. Check: matches the task, edge cases handled, nothing nearby broken, follows conventions.
    - DONE and review passes → next task.
    - Review finds a problem, or FAILED → find the real cause (the implementer's guess is only a hint) and send a corrected task that quotes the key error line, explains the cause in one sentence, and says exactly what to change. Write 🔴 → 🟢 Sending fix for task N (attempt X of 3).
    - BLOCKED → answer its question or split the task smaller.
-7. Final check: call the `implementer` in CHECK MODE to run the full build, lint and test suite and `git status --short`. Review the result, and check that no file outside your tasks changed. Fix anything that fails the same way as step 6.
+7. Final check: call the `implementer` in CHECK MODE to run the full build, lint and test suite, and to list every changed file with `--stat` and the snapshot ID from the brief. Review the result, and check that no file outside your tasks changed. Fix anything that fails the same way as step 6.
 8. Give the user a short summary: what changed, which files, risks you checked, and anything to test by hand.
 
 # Limits

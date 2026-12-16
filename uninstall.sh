@@ -6,7 +6,8 @@ FILES=".github/agents/orchestrator-antigravity.agent.md
 .github/agents/orchestrator-careful.agent.md
 .github/agents/implementer.agent.md
 .github/hooks/subagent-log.json
-.github/hooks/log-subagent.sh"
+.github/hooks/log-subagent.sh
+.github/hooks/snapshot.sh"
 INSTRUCTIONS=".github/copilot-instructions.md"
 MARKER=".github/.copilot-orchestrator"
 IGNORES=".github/agent-runs.log
@@ -14,22 +15,28 @@ IGNORES=".github/agent-runs.log
 
 usage() {
   cat <<USAGE
-Usage: uninstall.sh [--all] [project-path]
+Usage: uninstall.sh [--force] [--all] [project-path]
 
 Removes the agents and hooks from project-path (default: current directory).
+Files you changed since installing are kept.
 
-  --all   also delete $INSTRUCTIONS, even if you wrote it yourself
+  --force   also delete agent and hook files you changed
+  --all     also delete $INSTRUCTIONS, even if you wrote it yourself
 USAGE
 }
 
 die() { echo "Error: $*" >&2; exit 1; }
 
+# One line per file, the same on macOS and Linux. The marker keeps these to spot later edits.
+fingerprint() { cksum < "$1/$2" | { read -r sum size _; echo "$2 $sum $size"; }; }
+
 main() {
-  local all=0 target="" f line tmp
+  local all=0 force=0 legacy=0 kept="" target="" f line tmp
 
   while [ $# -gt 0 ]; do
     case "$1" in
       --all) all=1 ;;
+      --force) force=1 ;;
       --) shift; break ;;
       -h|--help) usage; exit 0 ;;
       -*) usage >&2; die "unknown option: $1" ;;
@@ -48,9 +55,38 @@ main() {
   cd "$target"
   [ -f "$MARKER" ] || die "no install found in $target ($MARKER is missing). Nothing was removed."
 
-  for f in $FILES; do
-    rm -f "${target:?}/${f:?}"
+  for f in .github .github/agents .github/hooks .gitignore; do
+    [ ! -L "$f" ] || die "$f is a symbolic link, so uninstalling could change files outside the project. Nothing was removed."
   done
+
+  # Markers from before v1.2.0 have no fingerprints.
+  grep -q '^\.github/agents/implementer\.agent\.md ' "$MARKER" || legacy=1
+  for f in $FILES; do
+    [ -e "$f" ] || continue
+    case "$legacy$f" in 1*/snapshot.sh) continue ;; esac # not ours: older versions didn't have it
+    if [ "$force" -eq 1 ] || grep -qxF "$(fingerprint "$target" "$f")" "$MARKER"; then
+      rm -f "${target:?}/${f:?}"
+    else
+      kept="$kept  $f
+"
+    fi
+  done
+
+  if [ "$all" -eq 1 ]; then
+    rm -f "${target:?}/${INSTRUCTIONS:?}"
+  elif [ -e "$INSTRUCTIONS" ]; then
+    echo "Kept $INSTRUCTIONS (use --all to delete it)"
+  fi
+
+  if [ -n "$kept" ]; then
+    if [ "$legacy" -eq 1 ]; then
+      echo "Kept these files, because an older version installed them and didn't record whether you changed them:"
+    else
+      echo "Kept these files, because you changed them after installing:"
+    fi
+    printf '%sTo delete them too, run uninstall again with --force.\n' "$kept"
+    return
+  fi
 
   for line in $IGNORES; do
     if [ -e "$line" ]; then
@@ -64,12 +100,6 @@ main() {
       rm -f "${tmp:?}"
     fi
   done
-
-  if [ "$all" -eq 1 ]; then
-    rm -f "${target:?}/${INSTRUCTIONS:?}"
-  elif [ -e "$INSTRUCTIONS" ]; then
-    echo "Kept $INSTRUCTIONS (use --all to delete it)"
-  fi
 
   rm -f "${target:?}/${MARKER:?}"
   rmdir .github/agents .github/hooks .github 2>/dev/null || true

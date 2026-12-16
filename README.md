@@ -4,7 +4,7 @@ Two-model orchestration for GitHub Copilot CLI. Claude Opus 5.5 plans and review
 
 | Agent | Tag | What it does | Estimated savings vs Opus 5.5 alone |
 |---|---|---|---|
-| `orchestrator-antigravity` | 🟣 | Opus writes one plan, Sonnet executes all of it, Opus reviews at the end or when something breaks. Tiny edits skip the plan | ~30-40% |
+| `orchestrator-antigravity` | 🟣 | Opus writes one plan, Sonnet executes all of it, Opus reviews the high-risk and new files at the end, and steps in when something breaks. Tiny edits skip the plan | ~30-40% |
 | `orchestrator-careful` | 🔴 | Opus splits the work into small tasks and reviews every one | ~20-30% |
 | `implementer` | 🟢 | The shared Sonnet worker. The orchestrators call it; you don't pick it yourself | |
 
@@ -13,7 +13,7 @@ Two-model orchestration for GitHub Copilot CLI. Claude Opus 5.5 plans and review
 ## Requirements
 
 - macOS or Linux
-- [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli), up to date (`copilot update`)
+- [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli) 1.0.115 or newer. Check with `copilot --version`, update with `copilot update`. This minimum comes from the [CLI changelog](https://github.com/github/copilot-cli/blob/main/changelog.md) (Opus 5.5 arrived in 1.0.89, the fallback model in 1.0.115), not from testing each version
 - A Copilot plan that includes Claude Opus 5.5 and Claude Sonnet 5.5
 
 ## Install
@@ -35,19 +35,20 @@ curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/main/i
 To pin a version, use its tag in both places:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/v1.1.0/install.sh | bash -s -- --ref v1.1.0 /path/to/project
+curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/v1.2.0/install.sh | bash -s -- --ref v1.2.0 /path/to/project
 ```
 
 Then fill in `.github/copilot-instructions.md` in your project with your real build, test and lint commands. This saves credits on every run, because the agents stop searching for them.
 
 The installer:
 
-- adds three agents, two hook files and `copilot-instructions.md` under `.github/`
+- adds three agents, three hook files and `copilot-instructions.md` under `.github/`
 - never overwrites an existing `copilot-instructions.md`
 - asks before replacing agent or hook files that differ (`--force` skips the question)
 - deletes `.github/agents/orchestrator.agent.md`, the old version of these agents, after asking
 - adds `.github/agent-runs.log` and `.github/agent-plan.md` to your `.gitignore`
 - adds a small marker file, `.github/.copilot-orchestrator`, that `uninstall.sh` needs
+- checks folders and permissions first, and stops before changing anything if a target is read-only or a symbolic link
 
 ## Use
 
@@ -75,6 +76,8 @@ copilot --agent orchestrator-antigravity
 ```bash
 copilot --agent orchestrator-careful
 ```
+
+Both modes also answer questions, explain code and write plans without changing files. Just ask.
 
 ### Which mode?
 
@@ -114,7 +117,14 @@ Or without a clone:
 curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/main/uninstall.sh | bash -s -- /path/to/project
 ```
 
-This removes the agents, the hooks and the `.gitignore` lines the installer added. It keeps `copilot-instructions.md`; add `--all` to delete that too, even if you wrote it yourself. If the log or plan file exists, it stays, along with its `.gitignore` line.
+This removes the agents, the hooks and the `.gitignore` lines the installer added. It keeps:
+
+- agent and hook files you changed after installing. Add `--force` to delete them
+- `copilot-instructions.md`. Add `--all` to delete it, even if you wrote it yourself
+
+If you installed before v1.2.0, uninstall keeps all the agent and hook files until you add `--force`, because older versions didn't record what you changed.
+
+If the log or plan file exists, it stays, along with its `.gitignore` line.
 
 ## Troubleshooting
 
@@ -124,13 +134,19 @@ This removes the agents, the hooks and the `.gitignore` lines the installer adde
 - **`modelPolicy` or `reasoningEffort` is rejected:** run `copilot update` first. If that doesn't help, try the spelling `model-policy`.
 - **Sonnet keeps making mistakes:** raise `reasoningEffort` in `implementer.agent.md` from `medium` to `high`. It costs more credits.
 
-If you have uncommitted changes when you start, the agents are told to leave them alone and keep them out of the review. That is an instruction, not a guarantee, so commit first if the work matters.
+### Your uncommitted work
+
+Before the agents change anything, `.github/hooks/snapshot.sh` records the state of your project, so Opus reviews only what the agents changed, even in files you were already editing. It doesn't stage or change your files. It needs a git repo, and it stores a copy of new files that aren't ignored inside `.git` until git cleans up, so keep secrets in `.gitignore`.
+
+The agents are told to leave your edits alone. That is an instruction, not a guarantee, so commit first if the work matters.
+
+### Your edits to the agent files
 
 An update replaces any edits you make to the agent files, after asking.
 
 ## Development
 
-`tests/test.sh` tests both scripts in a temp folder. `ruby tests/check-template.rb` checks the hook JSON and the agent frontmatter. CI runs the tests on macOS and Ubuntu, along with shellcheck.
+`tests/test.sh` tests both scripts in a temp folder. `ruby tests/check-template.rb` checks the agents and hooks, then breaks copies of them to prove the checks work. CI runs the tests on macOS and Ubuntu, along with shellcheck.
 
 ## References
 
