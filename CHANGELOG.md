@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.2.4 - 2026-12-15
+
+- Uninstall and update work if the marker file gets Windows line endings. Before, uninstall said you had edited the files, and an update left lines behind in `.gitignore`
+- The hand-off log always goes to the project's `.github` folder, even if Copilot runs the hook from a subfolder
+- The implementer's 30-line report limit no longer covers "Not in snapshot" lines
+- `orchestrator-careful` no longer mentions a plan file, which it doesn't use
+- The tests run under `nohup` and other programs that ignore signals
+
 ## v1.2.3 - 2026-12-15
 
 Scripts

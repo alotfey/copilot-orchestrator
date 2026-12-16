@@ -35,7 +35,7 @@ curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/main/i
 To pin a version, use its tag in both places:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/v1.2.3/install.sh | bash -s -- --ref v1.2.3 /path/to/project
+curl -fsSL https://raw.githubusercontent.com/alotfey/copilot-orchestrator/v1.2.4/install.sh | bash -s -- --ref v1.2.4 /path/to/project
 ```
 
 Then fill in `.github/copilot-instructions.md` in your project with your real build, test and lint commands. This saves credits on every run, because the agents stop searching for them.

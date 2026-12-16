@@ -52,7 +52,7 @@ def check(dir)
   errors << "hook version must be 1" unless config["version"] == 1
   hooks = config["hooks"] || {}
   { "subagentStart" => "start", "subagentStop" => "stop" }.each do |event, arg|
-    expected = [{ "type" => "command", "bash" => "./.github/hooks/log-subagent.sh #{arg}", "timeoutSec" => 10 }]
+    expected = [{ "type" => "command", "bash" => "./.github/hooks/log-subagent.sh #{arg}", "cwd" => ".", "timeoutSec" => 10 }]
     errors << "#{event} hook missing or wrong" unless hooks[event] == expected
   end
   errors

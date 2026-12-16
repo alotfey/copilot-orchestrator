@@ -38,6 +38,10 @@ printf '{"agentName":"impl' | (cd "$p" && ./.github/hooks/log-subagent.sh stop)
 [ "$(tail -n 2 "$gh/agent-runs.log" | cut -d ' ' -f 3-)" = "stop  implementer
 stop  unknown" ] || fail "wrong log for split or broken JSON"
 rm "${gh:?}/agent-runs.log"
+mkdir "$p/sub"
+echo '{"agentName":"implementer"}' | (cd "$p/sub" && ../.github/hooks/log-subagent.sh start)
+[ -s "$gh/agent-runs.log" ] && [ ! -e "$p/sub/.github" ] || fail "hook logged to the wrong folder"
+rm -r "${gh:?}/agent-runs.log" "${p:?}/sub"
 ok "hook logs the agent name and nothing else"
 
 echo mine > "$gh/copilot-instructions.md"
@@ -122,6 +126,21 @@ diff -r "$work/before" "$p" || fail "uninstall removed files although one was ed
 uninstall --force --all "$p" > /dev/null
 [ -z "$(ls -A "$p")" ] || fail "--force left files"
 ok "uninstall removes nothing if a file was edited, unless --force"
+
+# Git or an editor can give the marker Windows line endings.
+p="$work/crlf-marker"
+mkdir "$p"
+echo node_modules > "$p/.gitignore"
+install "$p" > /dev/null
+awk '{ printf "%s\r\n", $0 }' "$p/.github/.copilot-orchestrator" > "$work/marker"
+cat "$work/marker" > "$p/.github/.copilot-orchestrator"
+cp -R "$p" "$work/crlf-marker-update"
+install "$work/crlf-marker-update" < /dev/null > /dev/null
+for p in "$work/crlf-marker" "$work/crlf-marker-update"; do
+  uninstall --all "$p" > /dev/null
+  [ "$(ls -A "$p")" = .gitignore ] && [ "$(cat "$p/.gitignore")" = node_modules ] || fail "CRLF marker: wrong files left in $p"
+done
+ok "a marker with Windows line endings still works"
 
 # Before v1.2.0 the marker had only .gitignore lines, and there was no snapshot.sh.
 p="$work/legacy"
@@ -241,9 +260,15 @@ echo old > "$work/from-upgrade/.github/agents/implementer.agent.md"
 echo old > "$work/from-upgrade/.github/agents/orchestrator.agent.md"
 p="$work/undo"
 count=0
+hows=fail
+for how in INT TERM HUP; do
+  # Bash can't catch a signal that the program running these tests ignores, as nohup does with HUP.
+  # shellcheck disable=SC2016 # for the inner bash
+  if "$BASH" -c 'trap "exit 0" "$1"; kill -s "$1" $$; exit 1' _ "$how"; then hows="$hows $how"; else echo "skipped - $how is ignored here"; fi
+done
 for from in fresh upgrade install; do
   case "$from" in install) cmd="uninstall.sh --force --all" ;; *) cmd="install.sh --force" ;; esac
-  for how in fail INT TERM HUP; do
+  for how in $hows; do
     at=1
     while :; do
       rm -rf "${p:?}"

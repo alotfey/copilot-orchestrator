@@ -100,7 +100,7 @@ Errors: <ONLY the key lines: error message, file:line, and the 1–3 lines aroun
 Tried: <fix attempts, one line each>
 Note: <one line: anything surprising, or your guess at the cause, marked as a guess>
 
-Keep the report under ~30 lines, not counting diffs you were asked for. The planner reads every line, and its reading is the expensive part.
+Keep the report under ~30 lines, not counting diffs you were asked for or lines under "Not in snapshot". The planner reads every line, and its reading is the expensive part.
 
 # Rules (all modes)
 

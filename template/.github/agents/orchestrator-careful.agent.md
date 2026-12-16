@@ -20,7 +20,7 @@ Start EVERY message with this exact tag on its own line:
 
 # How you work
 
-0. Question, explanation, review, or a plan without changes? Scout if you need to (tell it the request is read-only), read what matters, and answer in chat. Do not write the plan file, hand out tasks or change anything. If it is unclear whether the user wants a change, ask.
+0. Question, explanation, review, or a plan without changes? Scout if you need to (tell it the request is read-only), read what matters, and answer in chat. Do not hand out tasks or change anything. If it is unclear whether the user wants a change, ask.
    Build/test commands and conventions are in `.github/copilot-instructions.md`; don't ask the scout to rediscover them.
 1. Scout (cheap): write 🔴 → 🟢 Scouting. Call the `implementer` in SCOUT MODE with the request and wait for the brief. Do not explore the codebase yourself first. The Snapshot ID in the first report of this request is the BASELINE. Never replace it: not after more scouting, a failed attempt, a repair or a new plan. If it says "none", there is no BASELINE: that is not a fault in the code, so do not try to repair it. Review the old and new lines under "Not in snapshot" instead.
 2. Understand the risky parts: read ONLY the specific functions you will change, using the paths in the brief. If the brief's confidence is low or something doesn't add up, send one more focused SCOUT question.

@@ -35,10 +35,13 @@ exists() { [ -e "$1" ] || [ -L "$1" ]; }
 # One line per file, the same on macOS and Linux. The marker keeps these to spot later edits.
 fingerprint() { cksum < "$1/$2" | { read -r sum size _; echo "$2 $sum $size"; }; }
 
+# The marker without Windows line endings, which git or an editor may have added.
+marker() { tr -d '\r' < "$target/$MARKER"; }
+
 # Stops on anything in the marker that no version of this installer writes.
 check_marker() {
   local other
-  other="$(tr -d '\r' < "$target/$MARKER" | grep -vxF "$IGNORES" | grep -vxE '\.github/(agents|hooks)/[a-z.-]+ [0-9]+ [0-9]+' || true)"
+  other="$(marker | grep -vxF "$IGNORES" | grep -vxE '\.github/(agents|hooks)/[a-z.-]+ [0-9]+ [0-9]+' || true)"
   [ -z "$other" ] || die "$MARKER has content this project didn't write. Nothing was changed."
 }
 
@@ -146,7 +149,7 @@ main() {
   for f in $FILES; do
     [ -e "$f" ] || continue
     case "$legacy$f" in 1*/snapshot.sh) continue ;; esac # not ours: older versions didn't have it
-    if [ "$force" -eq 1 ] || grep -qxF "$(fingerprint "$target" "$f")" "$MARKER"; then
+    if [ "$force" -eq 1 ] || marker | grep -xF "$(fingerprint "$target" "$f")" > /dev/null; then
       remove="$remove $f"
     else
       kept="$kept  $f
@@ -170,7 +173,7 @@ main() {
   for line in $IGNORES; do
     if [ -e "$line" ]; then
       echo "Kept $line and its .gitignore line (written by the agents; delete it if you don't need it)"
-    elif [ -f .gitignore ] && grep -qxF -e "$line" -e "$line"$'\r' "$MARKER"; then
+    elif [ -f .gitignore ] && marker | grep -xF "$line" > /dev/null; then
       ignore=1
       cp "$stage/.gitignore" "$stage/filter"
       # grep exits 1 when no lines are left, and 2 or more on a real error.

@@ -37,10 +37,13 @@ exists() { [ -e "$1" ] || [ -L "$1" ]; }
 # One line per file, the same on macOS and Linux. The marker keeps these to spot later edits.
 fingerprint() { cksum < "$1/$2" | { read -r sum size _; echo "$2 $sum $size"; }; }
 
+# The marker without Windows line endings, which git or an editor may have added.
+marker() { tr -d '\r' < "$target/$MARKER"; }
+
 # Stops on anything in the marker that no version of this installer writes.
 check_marker() {
   local other
-  other="$(tr -d '\r' < "$target/$MARKER" | grep -vxF "$IGNORES" | grep -vxE '\.github/(agents|hooks)/[a-z.-]+ [0-9]+ [0-9]+' || true)"
+  other="$(marker | grep -vxF "$IGNORES" | grep -vxE '\.github/(agents|hooks)/[a-z.-]+ [0-9]+ [0-9]+' || true)"
   [ -z "$other" ] || die "$MARKER has content this project didn't write. Nothing was changed."
 }
 
@@ -209,7 +212,7 @@ main() {
   chmod +x "$stage/.github/hooks/log-subagent.sh" "$stage/.github/hooks/snapshot.sh"
 
   # The marker holds the .gitignore lines we added and a fingerprint of each file, for uninstall.
-  grep -xF "$IGNORES" "$target/$MARKER" > "$stage/$MARKER" 2>/dev/null || true
+  if [ -e "$target/$MARKER" ]; then marker | grep -xF "$IGNORES" > "$stage/$MARKER" || true; fi
   for f in $FILES; do fingerprint "$stage" "$f" >> "$stage/$MARKER"; done
   for line in $IGNORES; do
     if ! grep -qxF -e "$line" -e "$line"$'\r' "$stage/.gitignore" 2>/dev/null; then
