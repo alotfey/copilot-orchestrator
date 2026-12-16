@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.0.1 - 2026-12-15
 
 - Fixed the piped install failing with "template file missing" on Linux when run with `| /bin/bash`
 
